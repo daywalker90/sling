@@ -1235,6 +1235,95 @@ fn test_stats_args_aliases_spent_sats_and_out_of_range_timestamp() {
     );
 }
 
+#[test]
+fn test_edges_does_not_halve_own_candidate_htlc_max() {
+    use crate::model::{PubKeyBytes, ShortChannelIdDirState};
+
+    let us = make_pubkey(1);
+    let peer = make_pubkey(2);
+    let scid_own = ShortChannelId::from_str("850x1x0").unwrap();
+    let scid_remote = ShortChannelId::from_str("850x2x0").unwrap();
+    let other = make_pubkey(3);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as u32;
+    let mut graph = LnGraph::new();
+    // Own channel with htlc_max = 1_000_000_000 msat (1M sats)
+    graph.insert(
+        ShortChannelIdDir {
+            short_channel_id: scid_own,
+            direction: if us < peer { 0 } else { 1 },
+        },
+        ShortChannelIdDirState {
+            source: PubKeyBytes::from_pubkey(&us),
+            destination: PubKeyBytes::from_pubkey(&peer),
+            active: true,
+            scid_alias: None,
+            fee_per_millionth: 0,
+            base_fee_millisatoshi: 0,
+            htlc_maximum_msat: Amount::from_msat(1_000_000_000),
+            htlc_minimum_msat: Amount::from_msat(1_000),
+            delay: 34,
+            last_update: now,
+            private: false,
+            inbound_fee: None,
+        },
+    );
+    // Remote channel with same htlc_max = 1_000_000_000 msat
+    graph.insert(
+        ShortChannelIdDir {
+            short_channel_id: scid_remote,
+            direction: if peer < other { 0 } else { 1 },
+        },
+        ShortChannelIdDirState {
+            source: PubKeyBytes::from_pubkey(&peer),
+            destination: PubKeyBytes::from_pubkey(&other),
+            active: true,
+            scid_alias: None,
+            fee_per_millionth: 10,
+            base_fee_millisatoshi: 0,
+            htlc_maximum_msat: Amount::from_msat(1_000_000_000),
+            htlc_minimum_msat: Amount::from_msat(1_000),
+            delay: 34,
+            last_update: now,
+            private: false,
+            inbound_fee: None,
+        },
+    );
+
+    let config = make_test_config(us);
+    // Amount = 750_000 sats (> 50% of 1M sat htlc_max, <= 100%)
+    let job = Job::new(sling::SatDirection::Pull, 750_000_000, Some(100), 500);
+    let own_edges = graph.edges(
+        &PubKeyBytes::from_pubkey(&us),
+        0,
+        &[scid_own],
+        &config,
+        &job,
+        &[],
+        &HashMap::new(),
+    );
+    assert_eq!(
+        own_edges.len(),
+        1,
+        "own candidate channel must not be halved"
+    );
+
+    // Remote channel with unknown liquidity should still apply the 50% heuristic
+    let remote_edges = graph.edges(
+        &PubKeyBytes::from_pubkey(&peer),
+        0,
+        &[scid_own],
+        &config,
+        &job,
+        &[],
+        &HashMap::new(),
+    );
+    assert!(remote_edges.is_empty());
+}
+
 // Read current RSS from /proc/self/statm (Linux-specific)
 fn get_current_rss() -> Option<u64> {
     let mut file = File::open("/proc/self/statm").ok()?;

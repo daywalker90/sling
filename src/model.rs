@@ -851,6 +851,8 @@ impl LnGraph {
         if let Some(node_channels) = self.graph.get(source) {
             for dir_chan in node_channels {
                 if let Some(dir_chan_state) = self.channels.get(dir_chan) {
+                    let is_own_channel = dir_chan_state.source == config.pubkey_bytes
+                        || dir_chan_state.destination == config.pubkey_bytes;
                     if dir_chan_state.active
                         && dir_chan_state.last_update >= two_weeks_ago
                         && (dir_chan_state.source == config.pubkey_bytes
@@ -860,16 +862,16 @@ impl LnGraph {
                         && Amount::msat(&dir_chan_state.htlc_maximum_msat) >= job.amount_msat
                         && !config.exclude_peers.contains(&dir_chan_state.source)
                         && !config.exclude_peers.contains(&dir_chan_state.destination)
-                        && if dir_chan_state.source == config.pubkey_bytes
-                            || dir_chan_state.destination == config.pubkey_bytes
-                        {
+                        && if is_own_channel {
                             actual_candidates
                                 .iter()
                                 .any(|c| c == &dir_chan.short_channel_id)
                         } else {
                             true
                         }
-                        && if let Some(liq) = liquidity.get(dir_chan) {
+                        && if is_own_channel {
+                            true
+                        } else if let Some(liq) = liquidity.get(dir_chan) {
                             liq.liquidity_msat >= job.amount_msat
                         } else {
                             dir_chan_state.htlc_maximum_msat.msat() / 2 >= job.amount_msat
