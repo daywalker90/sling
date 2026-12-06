@@ -1452,6 +1452,88 @@ fn test_job_balance_and_target_cap_checked_arithmetic() {
     assert!(push_job.target_cap(&invalid_reserve).is_err());
 }
 
+#[test]
+fn test_node_failure_intermediate_channels_targets_erring_node() {
+    use cln_rpc::model::requests::SendpayRoute;
+
+    use crate::{response::node_failure_intermediate_channels, util::get_direction_from_nodes};
+
+    let us = make_pubkey(1);
+    let peer_a = make_pubkey(2);
+    let peer_b = make_pubkey(3);
+    let peer_c = make_pubkey(4);
+    let peer_d = make_pubkey(5);
+
+    let scid_first = ShortChannelId::from_str("870x1x0").unwrap();
+    let scid_ab = ShortChannelId::from_str("870x2x0").unwrap();
+    let scid_bc = ShortChannelId::from_str("870x3x0").unwrap();
+    let scid_cd = ShortChannelId::from_str("870x4x0").unwrap();
+    let scid_last = ShortChannelId::from_str("870x5x0").unwrap();
+
+    let mk_hop = |id: PublicKey, channel: ShortChannelId| SendpayRoute {
+        id: Some(id),
+        channel: Some(channel),
+        amount_msat: Some(Amount::from_msat(100_000)),
+        delay: Some(34),
+        amount_out_msat: None,
+        cltv_out: None,
+        node_id_out: None,
+        short_channel_id_dir: None,
+    };
+    let route = vec![
+        mk_hop(peer_a, scid_first),
+        mk_hop(peer_b, scid_ab),
+        mk_hop(peer_c, scid_bc),
+        mk_hop(peer_d, scid_cd),
+        mk_hop(us, scid_last),
+    ];
+
+    // Node failure at peer_b should constrain A->B and B->C, leaving C->D untouched
+    let chans = node_failure_intermediate_channels(&route, us, peer_b).unwrap();
+    assert_eq!(
+        chans,
+        vec![
+            ShortChannelIdDir {
+                short_channel_id: scid_ab,
+                direction: get_direction_from_nodes(peer_a, peer_b).unwrap(),
+            },
+            ShortChannelIdDir {
+                short_channel_id: scid_bc,
+                direction: get_direction_from_nodes(peer_b, peer_c).unwrap(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_extract_waitsendpay_amounts_checked_arithmetic() {
+    use crate::response::extract_waitsendpay_amounts;
+
+    // Normal rebalance with fee
+    assert_eq!(
+        extract_waitsendpay_amounts(Some(Amount::from_msat(100_000)), Amount::from_msat(100_250))
+            .unwrap(),
+        (100_000, 100_250, 250)
+    );
+    // Zero-fee rebalance
+    assert_eq!(
+        extract_waitsendpay_amounts(Some(Amount::from_msat(100_000)), Amount::from_msat(100_000))
+            .unwrap(),
+        (100_000, 100_000, 0)
+    );
+    // Missing amount_msat must return Err
+    assert!(extract_waitsendpay_amounts(None, Amount::from_msat(100_000)).is_err());
+    // Zero amount_msat must return Err
+    assert!(
+        extract_waitsendpay_amounts(Some(Amount::from_msat(0)), Amount::from_msat(100)).is_err()
+    );
+    // Underflow (amount_sent_msat < amount_msat) must return Err instead of saturating to 0
+    assert!(
+        extract_waitsendpay_amounts(Some(Amount::from_msat(100_000)), Amount::from_msat(99_999))
+            .is_err()
+    );
+}
+
 // Read current RSS from /proc/self/statm (Linux-specific)
 fn get_current_rss() -> Option<u64> {
     let mut file = File::open("/proc/self/statm").ok()?;
