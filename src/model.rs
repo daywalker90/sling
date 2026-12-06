@@ -886,6 +886,94 @@ impl LnGraph {
     }
 }
 
+async fn read_rebs_from_files<T: serde::de::DeserializeOwned>(
+    sling_dir: &Path,
+    search_scid: Option<ShortChannelId>,
+    expected_suffix: &str,
+    label: &str,
+) -> Result<HashMap<ShortChannelId, Vec<T>>, Error> {
+    let mut result: HashMap<ShortChannelId, Vec<T>> = HashMap::new();
+    let mut read_dir = match tokio::fs::read_dir(sling_dir).await {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(result),
+        Err(e) => return Err(e.into()),
+    };
+    while let Some(file) = read_dir.next_entry().await? {
+        let file_name_os = file.file_name();
+        let Some(file_name) = file_name_os.to_str() else {
+            continue;
+        };
+        let file_path = file.path();
+        let Some(file_extension) = file_path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        let Some((scid_str, suffix)) = file_name.split_once('_') else {
+            continue;
+        };
+        let Ok(scid) = ShortChannelId::from_str(scid_str) else {
+            continue;
+        };
+        if let Some(s) = search_scid {
+            if s != scid {
+                continue;
+            }
+        }
+
+        if suffix == expected_suffix && file_extension == "json" {
+            log::debug!("Reading {label} file: {}", file_path.display());
+            let contents = match tokio::fs::read_to_string(&file_path).await {
+                Ok(c) => c,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) if search_scid.is_none() => {
+                    log::warn!(
+                        "Skipping unreadable {label} file {}: {e}",
+                        file_path.display()
+                    );
+                    continue;
+                }
+                Err(e) => {
+                    return Err(anyhow!(
+                        "Could not read {label} file {}: {e}",
+                        file_path.display()
+                    ));
+                }
+            };
+            let mut had_malformed = false;
+            for (line_idx, line) in contents.lines().enumerate() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let reb: T = match serde_json::from_str(line) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        had_malformed = true;
+                        log::warn!(
+                            "Skipping malformed entry in {} line {}: {e}",
+                            file_path.display(),
+                            line_idx + 1
+                        );
+                        continue;
+                    }
+                };
+                result.entry(scid).or_default().push(reb);
+            }
+            let is_empty = result.get(&scid).is_none_or(Vec::is_empty);
+            if is_empty {
+                result.remove(&scid);
+                if !had_malformed {
+                    log::debug!("Deleting empty {label} file: {}", file_path.display());
+                    match tokio::fs::remove_file(&file_path).await {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SuccessReb {
     pub amount_msat: u64,
@@ -914,67 +1002,7 @@ impl SuccessReb {
         sling_dir: &Path,
         search_scid: Option<ShortChannelId>,
     ) -> Result<HashMap<ShortChannelId, Vec<SuccessReb>>, Error> {
-        let mut result = HashMap::new();
-        let mut read_dir = tokio::fs::read_dir(sling_dir).await?;
-        while let Some(file) = read_dir.next_entry().await? {
-            let file_name_os = file.file_name();
-            let Some(file_name) = file_name_os.to_str() else {
-                continue;
-            };
-            let file_path = file.path();
-            let file_extension = if let Some(f_e) = file_path.extension() {
-                if let Some(f_e_str) = f_e.to_str() {
-                    f_e_str
-                } else {
-                    continue;
-                }
-            } else {
-                continue;
-            };
-            let Some((scid_str, suffix)) = file_name.split_once('_') else {
-                continue;
-            };
-            let Ok(scid) = ShortChannelId::from_str(scid_str) else {
-                continue;
-            };
-            if let Some(s) = search_scid {
-                if s != scid {
-                    continue;
-                }
-            }
-
-            if suffix == SUCCESSES_SUFFIX && file_extension == "json" {
-                log::debug!("Reading success file: {}", file.path().display());
-                let contents = tokio::fs::read_to_string(&file_path).await?;
-                for line in contents.lines() {
-                    let reb: SuccessReb = if let Ok(r) = serde_json::from_str(line) {
-                        r
-                    } else {
-                        continue;
-                    };
-                    match result.entry(scid) {
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            e.insert(vec![reb]);
-                        }
-                        std::collections::hash_map::Entry::Occupied(mut e) => {
-                            e.get_mut().push(reb);
-                        }
-                    }
-                }
-                if let Some(rebs) = result.remove(&scid) {
-                    if rebs.is_empty() {
-                        log::debug!("Deleting empty success file: {}", file.path().display());
-                        tokio::fs::remove_file(file_path).await?;
-                    } else {
-                        result.insert(scid, rebs);
-                    }
-                } else {
-                    log::debug!("Deleting empty success file: {}", file.path().display());
-                    tokio::fs::remove_file(file_path).await?;
-                }
-            }
-        }
-        Ok(result)
+        read_rebs_from_files(sling_dir, search_scid, SUCCESSES_SUFFIX, "success").await
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1006,67 +1034,7 @@ impl FailureReb {
         sling_dir: &Path,
         search_scid: Option<ShortChannelId>,
     ) -> Result<HashMap<ShortChannelId, Vec<FailureReb>>, Error> {
-        let mut result = HashMap::new();
-        let mut read_dir = tokio::fs::read_dir(sling_dir).await?;
-        while let Some(file) = read_dir.next_entry().await? {
-            let file_name_os = file.file_name();
-            let Some(file_name) = file_name_os.to_str() else {
-                continue;
-            };
-            let file_path = file.path();
-            let file_extension = if let Some(f_e) = file_path.extension() {
-                if let Some(f_e_str) = f_e.to_str() {
-                    f_e_str
-                } else {
-                    continue;
-                }
-            } else {
-                continue;
-            };
-            let Some((scid_str, suffix)) = file_name.split_once('_') else {
-                continue;
-            };
-            let Ok(scid) = ShortChannelId::from_str(scid_str) else {
-                continue;
-            };
-            if let Some(s) = search_scid {
-                if s != scid {
-                    continue;
-                }
-            }
-
-            if suffix == FAILURES_SUFFIX && file_extension == "json" {
-                log::debug!("Reading failure file: {}", file.path().display());
-                let contents = tokio::fs::read_to_string(&file_path).await?;
-                for line in contents.lines() {
-                    let reb: FailureReb = if let Ok(r) = serde_json::from_str(line) {
-                        r
-                    } else {
-                        continue;
-                    };
-                    match result.entry(scid) {
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            e.insert(vec![reb]);
-                        }
-                        std::collections::hash_map::Entry::Occupied(mut e) => {
-                            e.get_mut().push(reb);
-                        }
-                    }
-                }
-                if let Some(rebs) = result.remove(&scid) {
-                    if rebs.is_empty() {
-                        log::debug!("Deleting empty failure file: {}", file.path().display());
-                        tokio::fs::remove_file(file_path).await?;
-                    } else {
-                        result.insert(scid, rebs);
-                    }
-                } else {
-                    log::debug!("Deleting empty failure file: {}", file.path().display());
-                    tokio::fs::remove_file(file_path).await?;
-                }
-            }
-        }
-        Ok(result)
+        read_rebs_from_files(sling_dir, search_scid, FAILURES_SUFFIX, "failure").await
     }
 }
 
