@@ -125,14 +125,14 @@ async fn async_main() -> Result<(), anyhow::Error> {
         ConfigOption::new_i64_with_default(
             OPT_REFRESH_ALIASMAP_INTERVAL,
             3600,
-            "Refresh interval for aliasmap task. Default is `3600`",
+            "Refresh interval in seconds for the aliasmap task. Default is `3600`",
         )
         .dynamic();
     let opt_reset_liquidity_interval: DefaultIntegerConfigOption =
         ConfigOption::new_i64_with_default(
             OPT_RESET_LIQUIDITY_INTERVAL,
             360,
-            "Refresh interval for liquidity reset task. Default is `360`",
+            "Interval in minutes to reset liquidity knowledge (minimum `10`). Default is `360`",
         )
         .dynamic();
     let opt_depleteuptopercent: DefaultStringConfigOption = ConfigOption::new_str_with_default(
@@ -150,7 +150,7 @@ async fn async_main() -> Result<(), anyhow::Error> {
     let opt_maxhops: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_MAXHOPS,
         8,
-        "Maximum number of hops in a route. Default is `8`",
+        "Maximum number of hops in a route (`2` to `20`). Default is `8`",
     )
     .dynamic();
     let opt_candidates_min_age: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
@@ -168,7 +168,7 @@ async fn async_main() -> Result<(), anyhow::Error> {
     let opt_timeoutpay: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_TIMEOUTPAY,
         120,
-        "Timeout for rebalances until we give up and continue. Default is `120`",
+        "Timeout in seconds to wait for a rebalance before trying the next route. Default is `120`",
     )
     .dynamic();
     let opt_max_htlc_count: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
