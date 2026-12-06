@@ -1534,6 +1534,21 @@ fn test_extract_waitsendpay_amounts_checked_arithmetic() {
     );
 }
 
+#[test]
+fn test_parse_excepts_content_rejects_corrupt_json() {
+    use crate::util::parse_excepts_content;
+
+    let path = Path::new("excepts.json");
+    assert!(parse_excepts_content("", path).unwrap().is_empty());
+    assert!(parse_excepts_content("   \n ", path).unwrap().is_empty());
+    assert!(parse_excepts_content("[]", path).unwrap().is_empty());
+    assert_eq!(
+        parse_excepts_content(r#"["100x1x0"]"#, path).unwrap(),
+        vec!["100x1x0".to_string()]
+    );
+    assert!(parse_excepts_content("[corrupt json", path).is_err());
+}
+
 // Read current RSS from /proc/self/statm (Linux-specific)
 fn get_current_rss() -> Option<u64> {
     let mut file = File::open("/proc/self/statm").ok()?;
