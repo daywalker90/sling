@@ -54,6 +54,17 @@ pub(crate) fn parse_jobs_content(content: &str) -> Result<BTreeMap<ShortChannelI
     serde_json::from_str(content).map_err(|e| anyhow!("Failed to parse {JOB_FILE_NAME}: {e}"))
 }
 
+pub(crate) async fn read_jobs_raw(
+    sling_dir: &Path,
+) -> Result<BTreeMap<ShortChannelId, Job>, Error> {
+    let jobfile = sling_dir.join(JOB_FILE_NAME);
+    match fs::read_to_string(&jobfile).await {
+        Ok(file) => parse_jobs_content(&file),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(anyhow!("Could not read {}: {e}", jobfile.display())),
+    }
+}
+
 pub async fn read_jobs(
     sling_dir: &PathBuf,
     plugin: Plugin<PluginState>,
@@ -144,6 +155,19 @@ async fn refresh_job_excepts(
     jobs: &BTreeMap<ShortChannelId, Job>,
 ) -> Result<(), Error> {
     let static_excepts = read_except_chans(sling_dir).await?;
+    let active_once_jobs: Vec<(ShortChannelId, SatDirection)> = {
+        let tasks = plugin.state().tasks.lock();
+        tasks
+            .get_all_tasks()
+            .iter()
+            .filter_map(|(scid, task_map)| {
+                task_map
+                    .values()
+                    .find(|t| t.is_once() && t.is_active())
+                    .map(|t| (*scid, t.sat_direction))
+            })
+            .collect()
+    };
     let mut config = plugin.state().config.lock();
     config.exclude_chans_pull.clear();
     config.exclude_chans_push.clear();
@@ -151,6 +175,12 @@ async fn refresh_job_excepts(
         match job.sat_direction {
             SatDirection::Pull => config.exclude_chans_pull.insert(*scid),
             SatDirection::Push => config.exclude_chans_push.insert(*scid),
+        };
+    }
+    for (scid, dir) in active_once_jobs {
+        match dir {
+            SatDirection::Pull => config.exclude_chans_pull.insert(scid),
+            SatDirection::Push => config.exclude_chans_push.insert(scid),
         };
     }
     for except in static_excepts {
