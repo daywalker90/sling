@@ -1549,6 +1549,50 @@ fn test_parse_excepts_content_rejects_corrupt_json() {
     assert!(parse_excepts_content("[corrupt json", path).is_err());
 }
 
+#[test]
+fn test_validate_u64_input_reports_scaled_upper_bound() {
+    use crate::config::validate_u64_input;
+
+    let err = validate_u64_input(
+        99_999_999,
+        "sling-stats-delete-successes-age",
+        0,
+        Some(86_400),
+    )
+    .unwrap_err()
+    .to_string();
+    // Upper bound reported in error message must be in days (much smaller than 99_999_999),
+    // not raw Unix seconds (~1.7e9) which was paradoxically larger than the rejected input!
+    let reported_bound: u64 = err
+        .split("smaller than ")
+        .nth(1)
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(reported_bound < 99_999_999);
+    assert!(
+        validate_u64_input(
+            reported_bound - 1,
+            "sling-stats-delete-successes-age",
+            0,
+            Some(86_400)
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_u64_input(
+            reported_bound,
+            "sling-stats-delete-successes-age",
+            0,
+            Some(86_400)
+        )
+        .is_err()
+    );
+}
+
 // Read current RSS from /proc/self/statm (Linux-specific)
 fn get_current_rss() -> Option<u64> {
     let mut file = File::open("/proc/self/statm").ok()?;
