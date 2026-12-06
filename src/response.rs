@@ -46,7 +46,17 @@ pub async fn waitsendpay_response(
     route: &[SendpayRoute],
     success_route: &mut Option<Vec<SendpayRoute>>,
 ) -> Result<u64, Error> {
-    let mut rpc = ClnRpc::new(&config.rpc_path).await?;
+    let mut rpc = match ClnRpc::new(&config.rpc_path).await {
+        Ok(r) => r,
+        Err(e) => {
+            plugin
+                .state()
+                .pays
+                .write()
+                .remove(&payment_hash.to_string());
+            return Err(e);
+        }
+    };
     match rpc
         .call_typed(&WaitsendpayRequest {
             payment_hash,
@@ -57,31 +67,40 @@ pub async fn waitsendpay_response(
         .await
     {
         Ok(o) => {
+            let (amount_msat, amount_sent_msat, fee_msat) =
+                extract_waitsendpay_amounts(o.amount_msat, o.amount_sent_msat)
+                    .map_err(|e| anyhow!("{task_ident}: {e}"))?;
+            let completed_at = o.completed_at.map_or_else(
+                || {
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs()
+                },
+                |c| c as u64,
+            );
             log::info!(
                 "{}: Rebalance SUCCESSFULL after {}s. Sent {}sats plus {}msats fee",
                 task_ident,
                 now.elapsed().as_secs(),
-                Amount::msat(&o.amount_msat.unwrap()) / 1_000,
-                Amount::msat(&o.amount_sent_msat) - Amount::msat(&o.amount_msat.unwrap()),
+                amount_msat / 1_000,
+                fee_msat,
             );
 
             SuccessReb {
-                amount_msat: Amount::msat(&o.amount_msat.unwrap()),
-                fee_ppm: feeppm_effective_from_amts(
-                    Amount::msat(&o.amount_sent_msat),
-                    Amount::msat(&o.amount_msat.unwrap()),
-                ),
+                amount_msat,
+                fee_ppm: feeppm_effective_from_amts(amount_sent_msat, amount_msat),
                 channel_partner: match job.sat_direction {
                     SatDirection::Pull => route.first().unwrap().channel.unwrap(),
                     SatDirection::Push => route.last().unwrap().channel.unwrap(),
                 },
                 hops: u8::try_from(route.len() - 1)?,
-                completed_at: o.completed_at.unwrap() as u64,
+                completed_at,
             }
             .write_to_file(task_ident.get_chan_id(), &config.sling_dir)
             .await?;
             *success_route = Some(route.to_vec());
-            Ok(o.amount_msat.unwrap().msat())
+            Ok(amount_msat)
         }
         Err(err) => {
             *success_route = None;
@@ -165,9 +184,7 @@ pub async fn waitsendpay_response(
                     }
                 };
 
-                let err_amount_msat = ws_error
-                    .amount_msat
-                    .map_or(job.amount_msat, |a| a.msat());
+                let err_amount_msat = ws_error.amount_msat.map_or(job.amount_msat, |a| a.msat());
                 let failcodename = ws_error
                     .failcodename
                     .clone()
@@ -263,9 +280,9 @@ pub async fn waitsendpay_response(
                         .and_then(|h| h.id);
                     if err.message.contains("Too many HTLCs") {
                         my_sleep(plugin.clone(), 3, task_ident).await;
-                    } else if last_hop.is_some_and(|lh| {
-                        plugin.state().bad_fwd_nodes.lock().contains_key(&lh)
-                    }) {
+                    } else if last_hop
+                        .is_some_and(|lh| plugin.state().bad_fwd_nodes.lock().contains_key(&lh))
+                    {
                         log::debug!(
                             "{task_ident}: Last hop {} got temp banned because \
                             of bad forwarding",
@@ -296,8 +313,32 @@ pub async fn waitsendpay_response(
                 } else if erring_channel == ShortChannelId::from(0) {
                     log::warn!(
                         "{task_ident}: Node-level failure at {erring_node} ({failcodename}), \
-                        skipping 0x0x0 channel constraint"
+                        constraining incident intermediate channels"
                     );
+                    let now_secs = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs();
+                    let chans =
+                        node_failure_intermediate_channels(route, config.pubkey, erring_node)?;
+                    if !chans.is_empty() {
+                        let mut liquidity = plugin.state().liquidity.lock();
+                        for dir_chan in chans {
+                            liquidity.insert(
+                                dir_chan,
+                                Liquidity {
+                                    liquidity_msat: 0,
+                                    liquidity_age: now_secs,
+                                },
+                            );
+                        }
+                    } else if erring_node != config.pubkey {
+                        plugin
+                            .state()
+                            .temp_chan_bans
+                            .lock()
+                            .insert(resolved_first, now_secs);
+                    }
                 } else if let Some(erring_direction) = ws_error.erring_direction {
                     let dir_chan = ShortChannelIdDir {
                         short_channel_id: erring_channel,
@@ -445,6 +486,59 @@ pub async fn sendpay_response(
             Err(anyhow!("{task_ident}: Unexpected sendpay error: {e}"))
         }
     }
+}
+
+pub(crate) fn extract_waitsendpay_amounts(
+    amount_msat: Option<Amount>,
+    amount_sent_msat: Amount,
+) -> Result<(u64, u64, u64), Error> {
+    let amount_msat = Amount::msat(
+        &amount_msat.ok_or_else(|| anyhow!("waitsendpay response is missing amount_msat"))?,
+    );
+    if amount_msat == 0 {
+        return Err(anyhow!("waitsendpay response has zero amount_msat"));
+    }
+    let amount_sent_msat = Amount::msat(&amount_sent_msat);
+    let fee_msat = amount_sent_msat.checked_sub(amount_msat).ok_or_else(|| {
+        anyhow!(
+            "waitsendpay amount_sent_msat ({amount_sent_msat}) is less than amount_msat ({amount_msat})"
+        )
+    })?;
+    Ok((amount_msat, amount_sent_msat, fee_msat))
+}
+
+pub(crate) fn node_failure_intermediate_channels(
+    route: &[SendpayRoute],
+    our_pubkey: PublicKey,
+    erring_node: PublicKey,
+) -> Result<Vec<ShortChannelIdDir>, Error> {
+    let mut chans = Vec::new();
+    for pair in route.windows(2) {
+        let Some(source) = pair[0].id else {
+            continue;
+        };
+        let Some(destination) = pair[1].id else {
+            continue;
+        };
+        if source == our_pubkey || destination == our_pubkey {
+            continue;
+        }
+        if source != erring_node && destination != erring_node {
+            continue;
+        }
+        let Some(scid) = pair[1].channel else {
+            continue;
+        };
+        let direction = get_direction_from_nodes(source, destination)?;
+        chans.push(ShortChannelIdDir {
+            short_channel_id: scid,
+            direction,
+        });
+    }
+    if chans.is_empty() {
+        return timeout_intermediate_channels(route, our_pubkey);
+    }
+    Ok(chans)
 }
 
 pub(crate) fn timeout_intermediate_channels(
