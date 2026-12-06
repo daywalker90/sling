@@ -41,16 +41,10 @@ use crate::{
     util::{get_all_normal_channels_from_listpeerchannels, read_jobs},
 };
 
-#[allow(clippy::too_many_lines)]
-pub async fn slingstats(
-    plugin: Plugin<PluginState>,
+pub(crate) fn parse_stats_args(
     args: serde_json::Value,
-) -> Result<serde_json::Value, Error> {
-    let _rpc_lock = plugin.state().rpc_lock.lock().await;
-
-    let sling_dir = Path::new(&plugin.configuration().lightning_dir).join(PLUGIN_NAME);
-
-    let (scid, json_summary) = match args {
+) -> Result<(Option<ShortChannelId>, bool), Error> {
+    match args {
         serde_json::Value::Array(a) => {
             if a.len() > 2 {
                 return Err(anyhow!(
@@ -58,9 +52,14 @@ pub async fn slingstats(
                 ));
             }
             if a.is_empty() {
-                (None, false)
+                Ok((None, false))
             } else if let Some(flag) = a.first().unwrap().as_bool() {
-                (None, flag)
+                if a.len() > 1 {
+                    return Err(anyhow!(
+                        "Too many arguments when providing only the `json` flag"
+                    ));
+                }
+                Ok((None, flag))
             } else {
                 let scid = match a.first().unwrap() {
                     serde_json::Value::String(i) => ShortChannelId::from_str(i)?,
@@ -75,10 +74,15 @@ pub async fn slingstats(
                         ));
                     }
                 };
-                (Some(scid), json_flag)
+                Ok((Some(scid), json_flag))
             }
         }
         serde_json::Value::Object(o) => {
+            for k in o.keys() {
+                if k != "scid" && k != "json" {
+                    return Err(anyhow!("Invalid argument: {k}"));
+                }
+            }
             let scid = match o.get("scid") {
                 Some(serde_json::Value::String(i)) => Some(ShortChannelId::from_str(i)?),
                 None => None,
@@ -93,14 +97,65 @@ pub async fn slingstats(
                     ));
                 }
             };
-            (scid, json_summary)
+            Ok((scid, json_summary))
         }
-        e => {
-            return Err(anyhow!(
-                "sling-stats: invalid arguments, expected array or object, got: {e}"
-            ));
+        e => Err(anyhow!(
+            "sling-stats: invalid arguments, expected array or object, got: {e}"
+        )),
+    }
+}
+
+fn format_timestamp(ts: u64) -> String {
+    i64::try_from(ts)
+        .ok()
+        .and_then(|secs| Local.timestamp_opt(secs, 0).single())
+        .map_or_else(
+            || "Invalid".to_string(),
+            |dt| dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+        )
+}
+
+pub(crate) fn summarize_channel_successes(
+    scid: ShortChannelId,
+    successes: &[SuccessReb],
+    stats_delete_successes_age: u64,
+    now: u64,
+) -> Result<(u64, u64), Error> {
+    let mut total_amount_msat: u64 = 0;
+    let mut weighted_fee_ppm: u128 = 0;
+    let cutoff = now.saturating_sub(stats_delete_successes_age.saturating_mul(24 * 60 * 60));
+    for success_reb in successes {
+        if stats_delete_successes_age == 0 || success_reb.completed_at >= cutoff {
+            total_amount_msat = total_amount_msat
+                .checked_add(success_reb.amount_msat)
+                .ok_or_else(|| anyhow!("total_amount_msat overflow for {scid}"))?;
+            let weighted_entry = u128::from(success_reb.fee_ppm)
+                .checked_mul(u128::from(success_reb.amount_msat))
+                .ok_or_else(|| anyhow!("weighted_fee_ppm multiplication overflow for {scid}"))?;
+            weighted_fee_ppm = weighted_fee_ppm
+                .checked_add(weighted_entry)
+                .ok_or_else(|| anyhow!("weighted_fee_ppm sum overflow for {scid}"))?;
         }
+    }
+    let weighted_fee_ppm: u64 = if total_amount_msat > 0 {
+        u64::try_from(weighted_fee_ppm / u128::from(total_amount_msat))
+            .map_err(|_| anyhow!("weighted_fee_ppm overflow for {scid}"))?
+    } else {
+        0
     };
+    Ok((total_amount_msat, weighted_fee_ppm))
+}
+
+#[allow(clippy::too_many_lines)]
+pub async fn slingstats(
+    plugin: Plugin<PluginState>,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, Error> {
+    let _rpc_lock = plugin.state().rpc_lock.lock().await;
+
+    let sling_dir = Path::new(&plugin.configuration().lightning_dir).join(PLUGIN_NAME);
+
+    let (scid, json_summary) = parse_stats_args(args)?;
 
     let config = plugin.state().config.lock().clone();
     let stats_delete_successes_age = config.stats_delete_successes_age;
@@ -109,14 +164,10 @@ pub async fn slingstats(
     let peer_channels = plugin.state().peer_channels.lock().clone();
 
     if let Some(s) = scid {
-        let successes = SuccessReb::read_from_files(&sling_dir, Some(s))
-            .await
-            .unwrap_or_default();
+        let successes = SuccessReb::read_from_files(&sling_dir, Some(s)).await?;
         log::debug!("successes_read: {} scid:{}", successes.len(), s);
-        let failures = FailureReb::read_from_files(&sling_dir, Some(s))
-            .await
-            .unwrap_or_default();
-        log::debug!("failures_read: {} scid:{}", successes.len(), s);
+        let failures = FailureReb::read_from_files(&sling_dir, Some(s)).await?;
+        log::debug!("failures_read: {} scid:{}", failures.len(), s);
         let alias_map = plugin.state().alias_peer_map.lock().clone();
 
         let successes_vec = if successes.len() == 1 {
@@ -124,26 +175,26 @@ pub async fn slingstats(
         } else {
             Vec::new()
         };
-        log::debug!("successes: {} scid:{}", successes.len(), s);
+        log::debug!("successes: {} scid:{}", successes_vec.len(), s);
         let failures_vec = if failures.len() == 1 {
             failures.iter().last().unwrap().1.clone()
         } else {
             Vec::new()
         };
-        log::debug!("failures: {} scid:{}", successes.len(), s);
+        log::debug!("failures: {} scid:{}", failures_vec.len(), s);
 
         let success_stats = success_stats(
             successes_vec,
             stats_delete_successes_age,
             &alias_map,
             &peer_channels,
-        );
+        )?;
         let failure_stats = failure_stats(
             failures_vec,
             stats_delete_failures_age,
             &alias_map,
             &peer_channels,
-        );
+        )?;
 
         if json_summary {
             let sling_stats = SlingStats {
@@ -212,6 +263,9 @@ pub async fn slingstats(
         }
 
         for scid in job_scids {
+            let Some(&pubkey) = scid_peer_map.get(scid) else {
+                continue;
+            };
             let tasks = tasks.get_scid_tasks(*scid);
             let mut task_states: Vec<(u16, String)> = if let Some(task) = tasks {
                 task.iter()
@@ -223,59 +277,39 @@ pub async fn slingstats(
                     "1".to_string() + ":" + JobMessage::NotStarted.to_string().as_str(),
                 )]
             };
-            task_states.sort_by(|a, b| a.0.cmp(&b.0));
+            task_states.sort_by_key(|a| a.0);
             let task_states: Vec<String> =
                 task_states.into_iter().map(|(_id, state)| state).collect();
 
-            let mut total_amount_msat: u64 = 0;
-            let mut most_recent_completed_at = 0;
-            let mut weighted_fee_ppm: u128 = 0;
-            let cutoff =
-                now.saturating_sub(stats_delete_successes_age.saturating_mul(24 * 60 * 60));
-            for success_reb in successes.get(scid).unwrap_or(&Vec::new()) {
-                if stats_delete_successes_age == 0 || success_reb.completed_at >= cutoff {
-                    total_amount_msat = total_amount_msat.saturating_add(success_reb.amount_msat);
-                    weighted_fee_ppm = weighted_fee_ppm.saturating_add(
-                        u128::from(success_reb.fee_ppm) * u128::from(success_reb.amount_msat),
-                    );
-                    most_recent_completed_at =
-                        std::cmp::max(most_recent_completed_at, success_reb.completed_at);
+            let (total_amount_msat, weighted_fee_ppm) = match summarize_channel_successes(
+                *scid,
+                successes.get(scid).map_or(&[][..], Vec::as_slice),
+                stats_delete_successes_age,
+                now,
+            ) {
+                Ok(res) => res,
+                Err(e) => {
+                    log::warn!("Skipping stats summary for {scid}: {e}");
+                    continue;
                 }
-            }
-            let weighted_fee_ppm: u64 = if total_amount_msat > 0 {
-                u64::try_from(weighted_fee_ppm / u128::from(total_amount_msat)).unwrap_or(u64::MAX)
-            } else {
-                0
             };
 
-            let last_route_failure = match failures.get(scid).unwrap_or(&Vec::new()).last() {
-                Some(o) => o.created_at,
-                None => 0,
-            };
-            let last_route_success = match successes.get(scid).unwrap_or(&Vec::new()).last() {
-                Some(o) => o.completed_at,
-                None => 0,
-            };
-            let last_route_taken = if std::cmp::max(last_route_success, last_route_failure) == 0 {
+            let last_route_failure = failures
+                .get(scid)
+                .map_or(0, |v| v.iter().map(|o| o.created_at).max().unwrap_or(0));
+            let last_route_success = successes
+                .get(scid)
+                .map_or(0, |v| v.iter().map(|o| o.completed_at).max().unwrap_or(0));
+            let last_route_ts = std::cmp::max(last_route_success, last_route_failure);
+            let last_route_taken = if last_route_ts == 0 {
                 "Never".to_string()
             } else {
-                Local
-                    .timestamp_opt(
-                        std::cmp::max(last_route_success, last_route_failure) as i64,
-                        0,
-                    )
-                    .unwrap()
-                    .format("%Y-%m-%d %H:%M:%S")
-                    .to_string()
+                format_timestamp(last_route_ts)
             };
             let last_success_reb = if last_route_success == 0 {
                 "Never".to_string()
             } else {
-                Local
-                    .timestamp_opt(last_route_success as i64, 0)
-                    .unwrap()
-                    .format("%Y-%m-%d %H:%M:%S")
-                    .to_string()
+                format_timestamp(last_route_success)
             };
             table.push(StatSummary {
                 alias: normal_channels_alias
@@ -284,7 +318,7 @@ pub async fn slingstats(
                     .clone()
                     .replace(|c: char| !c.is_ascii(), "?"),
                 scid: *scid,
-                pubkey: *scid_peer_map.get(scid).unwrap(),
+                pubkey,
                 status: task_states.clone(),
                 status_str: task_states.join("\n"),
                 rebamount: (total_amount_msat / 1_000).to_formatted_string(&Locale::en),
@@ -315,12 +349,12 @@ pub(crate) fn success_stats(
     time_window: u64,
     alias_map: &HashMap<PublicKey, String>,
     peer_channels: &HashMap<ShortChannelId, ListpeerchannelsChannels>,
-) -> Option<SuccessesInTimeWindow> {
+) -> Result<Option<SuccessesInTimeWindow>, Error> {
     if successes.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut total_amount_msat: u64 = 0;
-    let mut channel_partner_counts = HashMap::new();
+    let mut channel_partner_counts: HashMap<ShortChannelId, u64> = HashMap::new();
     let mut hop_counts = HashMap::new();
     let mut most_recent_completed_at = 0;
     let mut last_channel_partner = None;
@@ -335,13 +369,23 @@ pub(crate) fn success_stats(
 
     for success_reb in successes {
         if time_window == 0 || success_reb.completed_at >= cutoff {
-            total_amount_msat = total_amount_msat.saturating_add(success_reb.amount_msat);
-            weighted_fee_ppm = weighted_fee_ppm.saturating_add(
-                u128::from(success_reb.fee_ppm) * u128::from(success_reb.amount_msat),
-            );
-            *channel_partner_counts
+            total_amount_msat = total_amount_msat
+                .checked_add(success_reb.amount_msat)
+                .ok_or_else(|| anyhow!("total_amount_msat overflow in success_stats"))?;
+            let weighted_entry = u128::from(success_reb.fee_ppm)
+                .checked_mul(u128::from(success_reb.amount_msat))
+                .ok_or_else(|| {
+                    anyhow!("weighted_fee_ppm multiplication overflow in success_stats")
+                })?;
+            weighted_fee_ppm = weighted_fee_ppm
+                .checked_add(weighted_entry)
+                .ok_or_else(|| anyhow!("weighted_fee_ppm sum overflow in success_stats"))?;
+            let partner_sats = channel_partner_counts
                 .entry(success_reb.channel_partner)
-                .or_insert(0) += success_reb.amount_msat / 1_000;
+                .or_insert(0);
+            *partner_sats = partner_sats
+                .checked_add(success_reb.amount_msat / 1_000)
+                .ok_or_else(|| anyhow!("channel partner sats overflow in success_stats"))?;
             *hop_counts.entry(success_reb.hops).or_insert(0) += 1;
             if success_reb.completed_at >= most_recent_completed_at {
                 most_recent_completed_at = success_reb.completed_at;
@@ -352,18 +396,22 @@ pub(crate) fn success_stats(
         }
     }
     if total_transactions == 0 {
-        return None;
+        return Ok(None);
     }
     fee_ppms.sort_unstable();
     let most_common_hop_count = hop_counts
         .into_iter()
         .max_by_key(|&(_, count)| count)
         .map(|(hops, _)| hops);
+    let weighted_fee_ppm_sum = weighted_fee_ppm;
     let weighted_fee_ppm: u64 = if total_amount_msat > 0 {
-        u64::try_from(weighted_fee_ppm / u128::from(total_amount_msat)).unwrap_or(u64::MAX)
+        u64::try_from(weighted_fee_ppm_sum / u128::from(total_amount_msat))
+            .map_err(|_| anyhow!("weighted_fee_ppm overflow in success_stats"))?
     } else {
         0
     };
+    let total_spent_sats = u64::try_from(weighted_fee_ppm_sum / 1_000_000_000)
+        .map_err(|_| anyhow!("total_spent_sats overflow in success_stats"))?;
 
     let mut channel_partners = channel_partner_counts.into_iter().collect::<Vec<_>>();
 
@@ -378,11 +426,7 @@ pub(crate) fn success_stats(
         0,
         ((fee_ppms.len() as f64 * 0.9).ceil() as usize).saturating_sub(1),
     )];
-    let time_of_last_rebalance = Local
-        .timestamp_opt(most_recent_completed_at as i64, 0)
-        .unwrap()
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
+    let time_of_last_rebalance = format_timestamp(most_recent_completed_at);
 
     let successes_in_time_window = SuccessesInTimeWindow {
         time_window_days: if time_window == 0 {
@@ -408,10 +452,9 @@ pub(crate) fn success_stats(
         time_of_last_rebalance,
         last_channel_partner,
         total_rebalances: total_transactions,
-        total_spent_sats: (weighted_fee_ppm as f64 * 0.000_001 * total_amount_msat as f64) as u64
-            / 1000,
+        total_spent_sats,
     };
-    Some(successes_in_time_window)
+    Ok(Some(successes_in_time_window))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -420,12 +463,12 @@ fn failure_stats(
     time_window: u64,
     alias_map: &HashMap<PublicKey, String>,
     peer_channels: &HashMap<ShortChannelId, ListpeerchannelsChannels>,
-) -> Option<FailuresInTimeWindow> {
+) -> Result<Option<FailuresInTimeWindow>, Error> {
     if failures.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut total_amount_msat: u64 = 0;
-    let mut channel_partner_counts = HashMap::new();
+    let mut channel_partner_counts: HashMap<ShortChannelId, u64> = HashMap::new();
     let mut hop_counts = HashMap::new();
     let mut reason_counts = HashMap::new();
     let mut fail_node_counts = HashMap::new();
@@ -439,10 +482,15 @@ fn failure_stats(
     let cutoff = now.saturating_sub(time_window.saturating_mul(24 * 60 * 60));
     for fail_reb in failures {
         if time_window == 0 || fail_reb.created_at >= cutoff {
-            total_amount_msat = total_amount_msat.saturating_add(fail_reb.amount_msat);
-            *channel_partner_counts
+            total_amount_msat = total_amount_msat
+                .checked_add(fail_reb.amount_msat)
+                .ok_or_else(|| anyhow!("total_amount_msat overflow in failure_stats"))?;
+            let partner_sats = channel_partner_counts
                 .entry(fail_reb.channel_partner)
-                .or_insert(0) += fail_reb.amount_msat / 1_000;
+                .or_insert(0);
+            *partner_sats = partner_sats
+                .checked_add(fail_reb.amount_msat / 1_000)
+                .ok_or_else(|| anyhow!("channel partner sats overflow in failure_stats"))?;
             *hop_counts.entry(fail_reb.hops).or_insert(0) += 1;
             *reason_counts
                 .entry(fail_reb.failure_reason)
@@ -455,7 +503,7 @@ fn failure_stats(
         }
     }
     if total_transactions == 0 {
-        return None;
+        return Ok(None);
     }
     let most_common_hop_count = hop_counts
         .into_iter()
@@ -485,11 +533,7 @@ fn failure_stats(
     } else {
         &fail_nodes[..]
     };
-    let time_of_last_attempt = Local
-        .timestamp_opt(most_recent_created_at as i64, 0)
-        .unwrap()
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
+    let time_of_last_attempt = format_timestamp(most_recent_created_at);
 
     let failures_in_time_window = FailuresInTimeWindow {
         time_window_days: if time_window == 0 {
@@ -529,15 +573,22 @@ fn failure_stats(
         total_rebalances_tried: total_transactions,
     };
 
-    Some(failures_in_time_window)
+    Ok(Some(failures_in_time_window))
 }
 
-fn get_stats_alias(
+pub(crate) fn get_stats_alias(
     peer_channels: &HashMap<ShortChannelId, ListpeerchannelsChannels>,
     partner: ShortChannelId,
     alias_map: &HashMap<PublicKey, String>,
 ) -> String {
-    if let Some(chan) = &peer_channels.get(&partner) {
+    let chan = peer_channels.get(&partner).or_else(|| {
+        peer_channels.values().find(|c| {
+            c.alias
+                .as_ref()
+                .is_some_and(|a| a.local == Some(partner) || a.remote == Some(partner))
+        })
+    });
+    if let Some(chan) = chan {
         if let Some(alias) = alias_map.get(&chan.peer_id) {
             alias.clone()
         } else {

@@ -899,7 +899,9 @@ fn test_success_stats_weighted_fee_ppm_no_u64_overflow() {
         })
         .collect();
 
-    let stats = success_stats(rebs, 30, &HashMap::new(), &HashMap::new()).unwrap();
+    let stats = success_stats(rebs, 30, &HashMap::new(), &HashMap::new())
+        .unwrap()
+        .unwrap();
     assert_eq!(stats.feeppm_weighted_avg, 5_000);
 
     // Zero-amount entry must not divide by zero
@@ -910,8 +912,29 @@ fn test_success_stats_weighted_fee_ppm_no_u64_overflow() {
         hops: 2,
         completed_at: now,
     }];
-    let zero_stats = success_stats(zero_rebs, 0, &HashMap::new(), &HashMap::new()).unwrap();
+    let zero_stats = success_stats(zero_rebs, 0, &HashMap::new(), &HashMap::new())
+        .unwrap()
+        .unwrap();
     assert_eq!(zero_stats.feeppm_weighted_avg, 0);
+
+    // Overflowing total_amount_msat must return an explicit error rather than saturating
+    let overflow_rebs = vec![
+        SuccessReb {
+            amount_msat: u64::MAX,
+            fee_ppm: 100,
+            channel_partner: scid,
+            hops: 2,
+            completed_at: now,
+        },
+        SuccessReb {
+            amount_msat: 1,
+            fee_ppm: 100,
+            channel_partner: scid,
+            hops: 2,
+            completed_at: now,
+        },
+    ];
+    assert!(success_stats(overflow_rebs, 0, &HashMap::new(), &HashMap::new()).is_err());
 }
 
 #[test]
@@ -989,6 +1012,226 @@ fn test_parse_job_rejects_empty_candidates() {
             &config,
         ))
         .is_err()
+    );
+}
+
+#[test]
+fn test_summarize_channel_successes_and_read_from_files() {
+    use crate::{
+        model::{FAILURES_SUFFIX, FailureReb, SUCCESSES_SUFFIX, SuccessReb},
+        stats::summarize_channel_successes,
+    };
+
+    let now = 1_700_000_000_u64;
+    let scid_ok = ShortChannelId::from_str("710x1x0").unwrap();
+    let scid_bad = ShortChannelId::from_str("710x2x0").unwrap();
+    let scid_corrupt_lines = ShortChannelId::from_str("710x3x0").unwrap();
+    let scid_empty = ShortChannelId::from_str("710x4x0").unwrap();
+
+    // Normal weighted average and age cutoff
+    let rebs = vec![
+        SuccessReb {
+            amount_msat: 100_000,
+            fee_ppm: 10,
+            channel_partner: scid_ok,
+            hops: 2,
+            completed_at: now - 10 * 24 * 60 * 60, // older than 5-day window
+        },
+        SuccessReb {
+            amount_msat: 100_000,
+            fee_ppm: 100,
+            channel_partner: scid_ok,
+            hops: 2,
+            completed_at: now,
+        },
+        SuccessReb {
+            amount_msat: 300_000,
+            fee_ppm: 200,
+            channel_partner: scid_ok,
+            hops: 2,
+            completed_at: now,
+        },
+    ];
+    assert_eq!(
+        summarize_channel_successes(scid_ok, &rebs, 5, now).unwrap(),
+        (400_000, 175)
+    );
+    assert_eq!(
+        summarize_channel_successes(scid_ok, &[], 5, now).unwrap(),
+        (0, 0)
+    );
+
+    // Overflow returns Err so summary loop can warn and skip only this channel
+    let overflow_rebs = vec![
+        SuccessReb {
+            amount_msat: u64::MAX,
+            fee_ppm: 10,
+            channel_partner: scid_bad,
+            hops: 2,
+            completed_at: now,
+        },
+        SuccessReb {
+            amount_msat: 1,
+            fee_ppm: 10,
+            channel_partner: scid_bad,
+            hops: 2,
+            completed_at: now,
+        },
+    ];
+    assert!(summarize_channel_successes(scid_bad, &overflow_rebs, 0, now).is_err());
+
+    // File reading tests: NotFound dir, malformed JSON lines, and unreadable/invalid UTF-8 file
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let base = std::env::temp_dir().join(format!(
+        "sling_stats_read_test_{}_{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let missing_dir = base.join("does_not_exist");
+    assert!(
+        rt.block_on(SuccessReb::read_from_files(&missing_dir, None))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        rt.block_on(FailureReb::read_from_files(&missing_dir, Some(scid_ok)))
+            .unwrap()
+            .is_empty()
+    );
+
+    std::fs::create_dir_all(&base).unwrap();
+    let valid_entry = SuccessReb {
+        amount_msat: 50_000,
+        fee_ppm: 25,
+        channel_partner: scid_ok,
+        hops: 2,
+        completed_at: now,
+    };
+    let valid_line = serde_json::to_string(&valid_entry).unwrap();
+
+    // Channel with 1 valid line and 1 malformed line: keeps valid line
+    let ok_path = base.join(format!("{scid_ok}_{SUCCESSES_SUFFIX}"));
+    std::fs::write(&ok_path, format!("{valid_line}\n{{corrupt json\n")).unwrap();
+
+    // Channel with invalid UTF-8 bytes (unreadable as text)
+    let bad_path = base.join(format!("{scid_bad}_{SUCCESSES_SUFFIX}"));
+    std::fs::write(&bad_path, [0xff_u8, 0xfe_u8, 0xfd_u8]).unwrap();
+
+    // Channel with only malformed JSON: must NOT be deleted as "empty"
+    let corrupt_only_path = base.join(format!("{scid_corrupt_lines}_{SUCCESSES_SUFFIX}"));
+    std::fs::write(&corrupt_only_path, "{not valid json\n").unwrap();
+
+    // Truly empty file: deleted as empty
+    let empty_path = base.join(format!("{scid_empty}_{SUCCESSES_SUFFIX}"));
+    std::fs::write(&empty_path, "  \n").unwrap();
+
+    // Also test FailureReb unreadable file returns Err on single-scid read
+    let bad_fail_path = base.join(format!("{scid_bad}_{FAILURES_SUFFIX}"));
+    std::fs::write(&bad_fail_path, [0xff_u8, 0xfe_u8]).unwrap();
+
+    // Multi-channel read (search_scid = None) must NOT be poisoned by scid_bad
+    let all_successes = rt
+        .block_on(SuccessReb::read_from_files(&base, None))
+        .unwrap();
+    assert_eq!(all_successes.len(), 1);
+    assert_eq!(all_successes.get(&scid_ok).unwrap().len(), 1);
+    assert!(corrupt_only_path.exists());
+    assert!(!empty_path.exists());
+
+    // Single-channel read (search_scid = Some(scid_bad)) MUST return Err instead of swallowing it
+    assert!(
+        rt.block_on(SuccessReb::read_from_files(&base, Some(scid_bad)))
+            .is_err()
+    );
+    assert!(
+        rt.block_on(FailureReb::read_from_files(&base, Some(scid_bad)))
+            .is_err()
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_stats_args_aliases_spent_sats_and_out_of_range_timestamp() {
+    use cln_rpc::model::responses::{ListpeerchannelsChannels, ListpeerchannelsChannelsAlias};
+    use serde_json::json;
+
+    use crate::{
+        model::SuccessReb,
+        stats::{get_stats_alias, parse_stats_args, success_stats},
+    };
+
+    // Extra arg after bool or unknown object key must be rejected
+    assert_eq!(parse_stats_args(json!([true])).unwrap(), (None, true));
+    assert!(parse_stats_args(json!([true, "extra"])).is_err());
+    assert!(parse_stats_args(json!({"unknown": true})).is_err());
+
+    // total_spent_sats should not lose sub-1-ppm average fees due to integer truncation
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let scid = ShortChannelId::from_str("700x1x0").unwrap();
+    let rebs = vec![
+        SuccessReb {
+            amount_msat: 5_000_000_000, // 5M sats
+            fee_ppm: 0,
+            channel_partner: scid,
+            hops: 2,
+            completed_at: now,
+        },
+        SuccessReb {
+            amount_msat: 5_000_000_000, // 5M sats at 1 ppm = 5 sats spent
+            fee_ppm: 1,
+            channel_partner: scid,
+            hops: 2,
+            completed_at: u64::MAX, // out-of-range timestamp must not panic!
+        },
+    ];
+    let stats = success_stats(rebs, 0, &HashMap::new(), &HashMap::new())
+        .unwrap()
+        .unwrap();
+    assert_eq!(stats.feeppm_weighted_avg, 0);
+    assert_eq!(stats.total_spent_sats, 5);
+    assert_eq!(stats.time_of_last_rebalance, "Invalid");
+
+    // Private channel partner recorded by local/remote alias should resolve its peer alias
+    let peer = make_pubkey(9);
+    let real_scid = ShortChannelId::from_str("800x1x0").unwrap();
+    let local_alias = ShortChannelId::from_str("900x1x0").unwrap();
+    let remote_alias = ShortChannelId::from_str("901x1x0").unwrap();
+    let chan: ListpeerchannelsChannels = serde_json::from_value(json!({
+        "peer_id": peer.to_string(),
+        "peer_connected": true,
+        "state": "CHANNELD_NORMAL",
+        "opener": "local",
+        "features": [],
+        "short_channel_id": real_scid.to_string(),
+        "alias": {
+            "local": local_alias.to_string(),
+            "remote": remote_alias.to_string(),
+        }
+    }))
+    .unwrap();
+    let _ = ListpeerchannelsChannelsAlias {
+        local: Some(local_alias),
+        remote: Some(remote_alias),
+    };
+    let peer_channels = HashMap::from([(real_scid, chan)]);
+    let alias_map = HashMap::from([(peer, "MyPrivatePeer".to_string())]);
+    assert_eq!(
+        get_stats_alias(&peer_channels, local_alias, &alias_map),
+        "MyPrivatePeer"
+    );
+    assert_eq!(
+        get_stats_alias(&peer_channels, remote_alias, &alias_map),
+        "MyPrivatePeer"
     );
 }
 
