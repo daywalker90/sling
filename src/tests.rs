@@ -209,8 +209,9 @@ fn make_test_config(node: PublicKey) -> Config {
 
 #[test]
 fn test_parse_job_target_validation() {
-    use crate::parse::parse_job;
     use serde_json::json;
+
+    use crate::parse::parse_job;
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -255,8 +256,9 @@ fn test_parse_job_target_validation() {
 
 #[test]
 fn test_parse_once_job_overflow() {
-    use crate::parse::parse_once_job;
     use serde_json::json;
+
+    use crate::parse::parse_once_job;
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -360,8 +362,7 @@ fn insert_edge(
 
 #[test]
 fn test_dijkstra_build_route_extreme_fees_no_overflow_or_panic() {
-    use crate::model::PubKeyBytes;
-    use crate::util::feeppm_effective_from_amts;
+    use crate::{model::PubKeyBytes, util::feeppm_effective_from_amts};
 
     // 4-hop chain with u32::MAX ppm on every forwarding hop would overflow u64/i64
     // in old build_route and could panic in feeppm_effective_from_amts.
@@ -419,8 +420,7 @@ fn test_dijkstra_build_route_extreme_fees_no_overflow_or_panic() {
 
 #[test]
 fn test_dijkstra_negative_inbound_fee_cannot_hide_upstream_outbound_fee() {
-    use crate::gossip::InboundFee;
-    use crate::model::PubKeyBytes;
+    use crate::{gossip::InboundFee, model::PubKeyBytes};
 
     // Two paths from us -> dest:
     // Path 1 (trap): us -> a -> trap -> dest where a->trap charges 1_000_000 ppm outbound
@@ -500,8 +500,7 @@ fn test_dijkstra_negative_inbound_fee_cannot_hide_upstream_outbound_fee() {
 
 #[test]
 fn test_dijkstra_push_first_hop_direction_inbound_fee() {
-    use crate::gossip::InboundFee;
-    use crate::model::PubKeyBytes;
+    use crate::{gossip::InboundFee, model::PubKeyBytes};
 
     // Ensure `us > peer` so `us -> peer` has direction = 1 and `peer -> us` has direction = 0.
     // Previously construct_first_node hardcoded direction = 0, reading `us -> peer`'s inbound fee
@@ -704,9 +703,9 @@ fn test_dijkstra_rejects_cumulative_route_cltv_exceeding_cap() {
 
 #[test]
 fn test_timeout_intermediate_channels_skips_own_chans_and_pairs_scid_correctly() {
-    use crate::response::timeout_intermediate_channels;
-    use crate::util::get_direction_from_nodes;
     use cln_rpc::model::requests::SendpayRoute;
+
+    use crate::{response::timeout_intermediate_channels, util::get_direction_from_nodes};
 
     let us = make_pubkey(1);
     let peer_a = make_pubkey(2);
@@ -754,8 +753,9 @@ fn test_timeout_intermediate_channels_skips_own_chans_and_pairs_scid_correctly()
 
 #[test]
 fn test_waitsendpay_error_data_allows_optional_onion_fields() {
-    use crate::errors::WaitsendpayErrorData;
     use serde_json::json;
+
+    use crate::errors::WaitsendpayErrorData;
 
     // PAY_UNPARSEABLE_ONION omits erring_channel, erring_node, failcode, failcodename, amount_msat
     let val = json!({
@@ -784,8 +784,9 @@ fn test_parse_jobs_content_rejects_corrupt_json() {
 
 #[test]
 fn test_maxhops_bounds_and_no_u8_overflow() {
-    use crate::parse::{parse_job, parse_once_job};
     use serde_json::json;
+
+    use crate::parse::{parse_job, parse_once_job};
 
     let mut job = Job::new(sling::SatDirection::Pull, 10_000, Some(100), 100);
     job.add_maxhops(u8::MAX);
@@ -831,8 +832,9 @@ fn test_maxhops_bounds_and_no_u8_overflow() {
 
 #[test]
 fn test_push_job_with_large_max_htlc_count_does_not_fail() {
-    use crate::parse::{parse_job, parse_once_job};
     use serde_json::json;
+
+    use crate::parse::{parse_job, parse_once_job};
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -873,8 +875,7 @@ fn test_push_job_with_large_max_htlc_count_does_not_fail() {
 
 #[test]
 fn test_success_stats_weighted_fee_ppm_no_u64_overflow() {
-    use crate::model::SuccessReb;
-    use crate::stats::success_stats;
+    use crate::{model::SuccessReb, stats::success_stats};
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -906,6 +907,29 @@ fn test_success_stats_weighted_fee_ppm_no_u64_overflow() {
     }];
     let zero_stats = success_stats(zero_rebs, 0, &HashMap::new(), &HashMap::new()).unwrap();
     assert_eq!(zero_stats.feeppm_weighted_avg, 0);
+}
+
+#[test]
+fn test_parse_stop_scid_rejects_unknown_and_extra_keys() {
+    use serde_json::json;
+
+    use crate::rpc_sling::parse_stop_scid;
+
+    assert_eq!(parse_stop_scid(json!([])).unwrap(), None);
+    assert_eq!(parse_stop_scid(json!({})).unwrap(), None);
+    assert_eq!(
+        parse_stop_scid(json!(["100x1x0"])).unwrap(),
+        Some(ShortChannelId::from_str("100x1x0").unwrap())
+    );
+    assert_eq!(
+        parse_stop_scid(json!({"scid": "100x1x0"})).unwrap(),
+        Some(ShortChannelId::from_str("100x1x0").unwrap())
+    );
+
+    // Misspelled / unknown keys must error instead of stopping all jobs!
+    assert!(parse_stop_scid(json!({"job": "100x1x0"})).is_err());
+    assert!(parse_stop_scid(json!({"sid": "100x1x0"})).is_err());
+    assert!(parse_stop_scid(json!({"scid": "100x1x0", "extra": 1})).is_err());
 }
 
 // Read current RSS from /proc/self/statm (Linux-specific)

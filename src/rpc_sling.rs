@@ -218,49 +218,56 @@ pub async fn slingstop(
     Ok(json!({ "stopped_count": stopped_count }))
 }
 
-async fn stop_job(plugin: Plugin<PluginState>, args: serde_json::Value) -> Result<usize, Error> {
-    let mut stopped_count: usize = 0;
-    let mut scid = None;
-
+pub(crate) fn parse_stop_scid(args: serde_json::Value) -> Result<Option<ShortChannelId>, Error> {
     match args {
         serde_json::Value::Array(a) => match a.len().cmp(&(1_usize)) {
-            Ordering::Greater => {
-                return Err(anyhow!(
-                    "Please provide exactly one ShortChannelId or nothing"
-                ));
-            }
+            Ordering::Greater => Err(anyhow!(
+                "Please provide exactly one ShortChannelId or nothing"
+            )),
             Ordering::Equal => match a.first().unwrap() {
-                serde_json::Value::String(stop_id) => {
-                    scid = Some(ShortChannelId::from_str(stop_id)?);
-                }
-                _ => return Err(anyhow!("invalid ShortChannelId")),
+                serde_json::Value::String(stop_id) => Ok(Some(ShortChannelId::from_str(stop_id)?)),
+                _ => Err(anyhow!("invalid ShortChannelId")),
             },
-            Ordering::Less => {}
+            Ordering::Less => Ok(None),
         },
-        serde_json::Value::Object(o) => match o.get("scid") {
-            Some(serde_json::Value::String(stop_id)) => {
-                scid = Some(ShortChannelId::from_str(stop_id)?);
+        serde_json::Value::Object(o) => {
+            if o.is_empty() {
+                Ok(None)
+            } else if o.len() == 1 {
+                match o.get("scid") {
+                    Some(serde_json::Value::String(stop_id)) => {
+                        Ok(Some(ShortChannelId::from_str(stop_id)?))
+                    }
+                    _ => Err(anyhow!("invalid scid")),
+                }
+            } else {
+                Err(anyhow!(
+                    "Please provide exactly one ShortChannelId or nothing"
+                ))
             }
-            None => {}
-            _ => return Err(anyhow!("invalid scid")),
-        },
-        e => {
-            return Err(anyhow!(
-                "sling-stop: invalid arguments, expected array or object with `scid`, got: {e}"
-            ));
         }
+        e => Err(anyhow!(
+            "sling-stop: invalid arguments, expected array or object with `scid`, got: {e}"
+        )),
     }
+}
+
+async fn stop_job(plugin: Plugin<PluginState>, args: serde_json::Value) -> Result<usize, Error> {
+    let mut stopped_count: usize = 0;
+    let scid = parse_stop_scid(args)?;
     {
         if let Some(s) = scid {
             {
                 let mut tasks = plugin.state().tasks.lock();
                 let task_map = tasks.get_scid_tasks_mut(s);
                 if let Some(tm) = task_map {
-                    stopped_count += tm.len();
                     for task in tm.values_mut() {
-                        task.set_state(JobMessage::Stopping);
-                        task.stop();
-                        log::debug!("{}: Stopping job...", task.get_identifier());
+                        if task.is_active() {
+                            stopped_count += 1;
+                            task.set_state(JobMessage::Stopping);
+                            task.stop();
+                            log::debug!("{}: Stopping job...", task.get_identifier());
+                        }
                     }
                 }
             }
@@ -280,12 +287,18 @@ async fn stop_job(plugin: Plugin<PluginState>, args: serde_json::Value) -> Resul
                 let mut tasks = plugin.state().tasks.lock();
                 let all_tasks_states = tasks.get_all_tasks_mut();
                 for (chan_id, task_map) in all_tasks_states {
-                    stopped_count += task_map.len();
-                    stopped_ids.push(*chan_id);
+                    let mut had_active = false;
                     for task in task_map.values_mut() {
-                        task.set_state(JobMessage::Stopping);
-                        task.stop();
-                        log::debug!("{}: Stopping job...", task.get_identifier());
+                        if task.is_active() {
+                            stopped_count += 1;
+                            had_active = true;
+                            task.set_state(JobMessage::Stopping);
+                            task.stop();
+                            log::debug!("{}: Stopping job...", task.get_identifier());
+                        }
+                    }
+                    if had_active {
+                        stopped_ids.push(*chan_id);
                     }
                 }
             }
