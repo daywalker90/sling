@@ -258,7 +258,7 @@ fn check_option(config: &mut Config, name: &str, value: &options::Value) -> Resu
             config.reset_liquidity_interval = options_value_to_u64(
                 OPT_RESET_LIQUIDITY_INTERVAL,
                 value.as_i64().unwrap(),
-                10,
+                1,
                 Some(60),
             )?;
         }
