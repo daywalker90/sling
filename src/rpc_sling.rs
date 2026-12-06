@@ -685,7 +685,11 @@ pub async fn slingdeletejob(
             }
 
             let jobfile = sling_dir.join(JOB_FILE_NAME);
-            fs::remove_file(jobfile).await?;
+            match fs::remove_file(jobfile).await {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
             plugin.state().tasks.lock().remove_all_tasks();
             log::info!("Deleted all jobs");
             let except_chans = read_except_chans(&sling_dir).await?;
@@ -701,6 +705,7 @@ pub async fn slingdeletejob(
                 serde_json::Value::Array(vec![serde_json::to_value(scid)?]),
             )
             .await?;
+            plugin.state().tasks.lock().remove_task(scid);
             write_job(plugin.clone(), sling_dir.clone(), scid, None, true).await?;
             if delete_stats {
                 let _remove_succ_res =
@@ -709,10 +714,6 @@ pub async fn slingdeletejob(
                 let _remove_fail_res =
                     fs::remove_file(sling_dir.join(scid.to_string() + "_" + FAILURES_SUFFIX)).await;
             }
-            plugin.state().tasks.lock().remove_task(scid);
-            let mut config = plugin.state().config.lock();
-            config.exclude_chans_pull.remove(&scid);
-            config.exclude_chans_push.remove(&scid);
         }
     }
 
