@@ -1324,6 +1324,134 @@ fn test_edges_does_not_halve_own_candidate_htlc_max() {
     assert!(remote_edges.is_empty());
 }
 
+#[test]
+fn test_prev_route_invalidated_by_excepts_and_excluded_peers() {
+    use cln_rpc::model::requests::SendpayRoute;
+
+    use crate::{model::PubKeyBytes, slings::is_prev_route_allowed};
+
+    let us = make_pubkey(1);
+    let peer_a = make_pubkey(2);
+    let peer_b = make_pubkey(3);
+    let scid_first = ShortChannelId::from_str("860x1x0").unwrap();
+    let scid_mid = ShortChannelId::from_str("860x2x0").unwrap();
+    let scid_last = ShortChannelId::from_str("860x3x0").unwrap();
+
+    let mk_hop = |id: PublicKey, channel: ShortChannelId| SendpayRoute {
+        id: Some(id),
+        channel: Some(channel),
+        amount_msat: Some(Amount::from_msat(100_000)),
+        delay: Some(34),
+        amount_out_msat: None,
+        cltv_out: None,
+        node_id_out: None,
+        short_channel_id_dir: None,
+    };
+    let route = vec![
+        mk_hop(peer_a, scid_first),
+        mk_hop(peer_b, scid_mid),
+        mk_hop(us, scid_last),
+    ];
+
+    let mut config = make_test_config(us);
+    // Job channel itself (scid_last for pull) being in excepts must NOT invalidate reuse
+    let own_job_except = vec![ShortChannelIdDir {
+        short_channel_id: scid_last,
+        direction: 0,
+    }];
+    assert!(is_prev_route_allowed(&route, &own_job_except, &config));
+
+    // Excepting an intermediate channel must invalidate reuse
+    let mid_except = vec![ShortChannelIdDir {
+        short_channel_id: scid_mid,
+        direction: 0,
+    }];
+    assert!(!is_prev_route_allowed(&route, &mid_except, &config));
+
+    // Excepting a peer on the route must invalidate reuse
+    config
+        .exclude_peers
+        .insert(PubKeyBytes::from_pubkey(&peer_b));
+    assert!(!is_prev_route_allowed(&route, &own_job_except, &config));
+}
+
+#[test]
+fn test_job_balance_and_target_cap_checked_arithmetic() {
+    use cln_rpc::model::responses::ListpeerchannelsChannels;
+    use serde_json::json;
+
+    let peer = make_pubkey(2);
+    let scid = ShortChannelId::from_str("865x1x0").unwrap();
+    let mk_chan = |total: Option<u64>,
+                   to_us: Option<u64>,
+                   our_res: Option<u64>,
+                   their_res: Option<u64>|
+     -> ListpeerchannelsChannels {
+        let mut obj = json!({
+            "peer_id": peer.to_string(),
+            "peer_connected": true,
+            "state": "CHANNELD_NORMAL",
+            "opener": "local",
+            "features": [],
+            "short_channel_id": scid.to_string(),
+        });
+        let map = obj.as_object_mut().unwrap();
+        if let Some(v) = total {
+            map.insert("total_msat".to_string(), json!(v));
+        }
+        if let Some(v) = to_us {
+            map.insert("to_us_msat".to_string(), json!(v));
+        }
+        if let Some(v) = our_res {
+            map.insert("our_reserve_msat".to_string(), json!(v));
+        }
+        if let Some(v) = their_res {
+            map.insert("their_reserve_msat".to_string(), json!(v));
+        }
+        serde_json::from_value(obj).unwrap()
+    };
+
+    let pull_job = Job::new(sling::SatDirection::Pull, 100_000, Some(100), 500);
+    let push_job = Job::new(sling::SatDirection::Push, 100_000, Some(100), 500);
+
+    // Normal balanced / unbalanced cases
+    let chan = mk_chan(Some(1_000_000), Some(600_000), Some(10_000), Some(10_000));
+    assert_eq!(pull_job.target_cap(&chan).unwrap(), 500_000);
+    assert!(pull_job.is_balanced(&chan, &scid).unwrap());
+    assert!(!push_job.is_balanced(&chan, &scid).unwrap());
+
+    // Missing required amount fields must return Err instead of silently falling back to 0
+    let missing_total = mk_chan(None, Some(500_000), Some(10_000), Some(10_000));
+    assert!(pull_job.target_cap(&missing_total).is_err());
+    assert!(pull_job.is_balanced(&missing_total, &scid).is_err());
+
+    let missing_to_us = mk_chan(Some(1_000_000), None, Some(10_000), Some(10_000));
+    assert!(pull_job.is_balanced(&missing_to_us, &scid).is_err());
+    assert!(push_job.is_balanced(&missing_to_us, &scid).is_err());
+
+    let missing_their_res = mk_chan(Some(1_000_000), Some(500_000), Some(10_000), None);
+    assert!(pull_job.target_cap(&missing_their_res).is_err());
+    assert!(push_job.target_cap(&missing_their_res).is_ok());
+
+    let missing_our_res = mk_chan(Some(1_000_000), Some(500_000), None, Some(10_000));
+    assert!(push_job.target_cap(&missing_our_res).is_err());
+    assert!(pull_job.target_cap(&missing_our_res).is_ok());
+
+    // Underflow: to_us_msat > total_msat on Push must return Err instead of saturating to 0
+    let invalid_balance = mk_chan(Some(1_000_000), Some(1_500_000), Some(10_000), Some(10_000));
+    assert!(push_job.is_balanced(&invalid_balance, &scid).is_err());
+
+    // Underflow: reserve larger than total_msat must return Err instead of saturating to 0
+    let invalid_reserve = mk_chan(
+        Some(1_000_000),
+        Some(500_000),
+        Some(2_000_000),
+        Some(2_000_000),
+    );
+    assert!(pull_job.target_cap(&invalid_reserve).is_err());
+    assert!(push_job.target_cap(&invalid_reserve).is_err());
+}
+
 // Read current RSS from /proc/self/statm (Linux-specific)
 fn get_current_rss() -> Option<u64> {
     let mut file = File::open("/proc/self/statm").ok()?;
