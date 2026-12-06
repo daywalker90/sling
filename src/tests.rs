@@ -937,6 +937,61 @@ fn test_parse_stop_scid_rejects_unknown_and_extra_keys() {
     assert!(parse_stop_scid(json!({"scid": "100x1x0", "extra": 1})).is_err());
 }
 
+#[test]
+fn test_parse_job_rejects_empty_candidates() {
+    use serde_json::json;
+
+    use crate::parse::{parse_job, parse_once_job};
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let config = make_test_config(make_pubkey(1));
+
+    // Empty candidates without outppm previously bypassed both filters!
+    assert!(
+        rt.block_on(parse_job(
+            json!({
+                "scid": "100x1x0",
+                "direction": "pull",
+                "amount": 10_000,
+                "maxppm": 500,
+                "candidates": [],
+            }),
+            &config,
+        ))
+        .is_err()
+    );
+    assert!(
+        rt.block_on(parse_job(
+            json!({
+                "scid": "100x1x0",
+                "direction": "pull",
+                "amount": 10_000,
+                "maxppm": 500,
+                "outppm": 100,
+                "candidates": [],
+            }),
+            &config,
+        ))
+        .is_err()
+    );
+    assert!(
+        rt.block_on(parse_once_job(
+            json!({
+                "scid": "100x1x0",
+                "direction": "pull",
+                "amount": 10_000,
+                "onceamount": 20_000,
+                "maxppm": 500,
+                "candidates": [],
+            }),
+            &config,
+        ))
+        .is_err()
+    );
+}
+
 // Read current RSS from /proc/self/statm (Linux-specific)
 fn get_current_rss() -> Option<u64> {
     let mut file = File::open("/proc/self/statm").ok()?;

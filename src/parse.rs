@@ -160,6 +160,9 @@ pub async fn parse_job(
                                 ))?,
                             )?);
                         }
+                        if tmpcandidatelist.is_empty() {
+                            return Err(anyhow!("candidates must not be empty"));
+                        }
                         Some(tmpcandidatelist)
                     }
                     None => None,
@@ -167,7 +170,7 @@ pub async fn parse_job(
             };
             if outppm.is_none() && candidatelist.is_none() {
                 return Err(anyhow!(
-                    "Atleast one of outppm and candidatelist must be set."
+                    "At least one of outppm and candidates must be set."
                 ));
             }
 
@@ -405,6 +408,9 @@ pub async fn parse_once_job(
                                 ))?,
                             )?);
                         }
+                        if tmpcandidatelist.is_empty() {
+                            return Err(anyhow!("candidates must not be empty"));
+                        }
                         Some(tmpcandidatelist)
                     }
                     None => None,
@@ -412,7 +418,7 @@ pub async fn parse_once_job(
             };
             if outppm.is_none() && candidatelist.is_none() {
                 return Err(anyhow!(
-                    "Atleast one of outppm and candidatelist must be set."
+                    "At least one of outppm and candidates must be set."
                 ));
             }
 
