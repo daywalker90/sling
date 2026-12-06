@@ -176,7 +176,14 @@ pub async fn slinggo(
                             tasks.insert_task(
                                 chan_id,
                                 i,
-                                Task::new(chan_id, i, JobMessage::Starting, false, other_peer),
+                                Task::new(
+                                    chan_id,
+                                    i,
+                                    JobMessage::Starting,
+                                    false,
+                                    job.sat_direction,
+                                    other_peer,
+                                ),
                             )?;
                         }
                     }
@@ -415,7 +422,14 @@ pub async fn slingonce(
             tasks.insert_task(
                 chan_id,
                 i,
-                Task::new(chan_id, i, JobMessage::Starting, true, other_peer),
+                Task::new(
+                    chan_id,
+                    i,
+                    JobMessage::Starting,
+                    true,
+                    job.sat_direction,
+                    other_peer,
+                ),
             )?;
         }
     }
@@ -463,7 +477,14 @@ pub async fn slingonce(
                             }
 
                             if let Some(task) = task_map.get_mut(&i) {
-                                task.set_state(JobMessage::Stopped);
+                                if !matches!(
+                                    task.get_state(),
+                                    JobMessage::Error
+                                        | JobMessage::ChanNotNormal
+                                        | JobMessage::PeerNotFound
+                                ) {
+                                    task.set_state(JobMessage::Stopped);
+                                }
                                 task.set_active(false);
                             }
                             if !tasks.is_any_active(chan_id) {
@@ -519,7 +540,9 @@ pub async fn slingonce(
                             *total_rebalanced.lock() -= job.amount_msat;
                             let mut tasks = plugin.state().tasks.lock();
                             if let Some(task) = tasks.get_task_mut(&task_ident) {
-                                task.set_state(JobMessage::Error);
+                                if task.get_state() != JobMessage::ChanNotNormal {
+                                    task.set_state(JobMessage::Error);
+                                }
                                 task.stop();
                             }
                             continue;

@@ -57,6 +57,7 @@ use util::{
     read_except_chans,
     read_except_peers,
     read_jobs,
+    read_jobs_raw,
     read_liquidity,
     wait_for_gossip,
     write_excepts,
@@ -320,12 +321,24 @@ async fn async_main() -> Result<(), anyhow::Error> {
                 Ok(o) => o,
                 Err(e) => return plugin.disable(format!("{e}").as_str()).await,
             };
+            let existing_jobs = match read_jobs_raw(&sling_dir).await {
+                Ok(o) => o,
+                Err(e) => return plugin.disable(format!("{e}").as_str()).await,
+            };
+            let mut exclude_chans_pull = except_chans.clone();
+            let mut exclude_chans_push = except_chans;
+            for (scid, job) in &existing_jobs {
+                match job.sat_direction {
+                    sling::SatDirection::Pull => exclude_chans_pull.insert(*scid),
+                    sling::SatDirection::Push => exclude_chans_push.insert(*scid),
+                };
+            }
             let config = Config::new(
                 getinfo.clone(),
                 rpc_path,
                 sling_dir,
-                except_chans.clone(),
-                except_chans,
+                exclude_chans_pull,
+                exclude_chans_push,
                 except_peers,
             );
             state = PluginState::new(config, liquidity);

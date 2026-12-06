@@ -14,7 +14,7 @@ use cln_rpc::{
 };
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize, Serializer};
-use sling::Job;
+use sling::{Job, SatDirection};
 use tabled::Tabled;
 use tokio::{fs::OpenOptions, io::AsyncWriteExt};
 
@@ -250,6 +250,7 @@ pub struct Task {
     active: bool,
     should_stop: bool,
     once: bool,
+    pub sat_direction: SatDirection,
     pub parallel_ban: Option<ShortChannelIdDir>,
     pub other_pubkey: PubKeyBytes,
 }
@@ -265,6 +266,7 @@ impl Task {
         task_id: u16,
         latest_state: JobMessage,
         once: bool,
+        sat_direction: SatDirection,
         other_pubkey: PubKeyBytes,
     ) -> Self {
         Task {
@@ -272,6 +274,7 @@ impl Task {
             active: true,
             should_stop: false,
             once,
+            sat_direction,
             other_pubkey,
             parallel_ban: None,
             identifier: TaskIdentifier::new(short_channel_id, task_id),
@@ -377,7 +380,7 @@ impl Config {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobMessage {
     Starting,
     Rebalancing,

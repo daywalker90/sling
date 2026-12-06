@@ -394,6 +394,7 @@ fn test_dijkstra_build_route_extreme_fees_no_overflow_or_panic() {
         1,
         JobMessage::Starting,
         false,
+        sling::SatDirection::Pull,
         PubKeyBytes::from_pubkey(&d),
     );
 
@@ -478,6 +479,7 @@ fn test_dijkstra_negative_inbound_fee_cannot_hide_upstream_outbound_fee() {
         1,
         JobMessage::Starting,
         false,
+        sling::SatDirection::Pull,
         PubKeyBytes::from_pubkey(&dest),
     );
 
@@ -560,6 +562,7 @@ fn test_dijkstra_push_first_hop_direction_inbound_fee() {
         1,
         JobMessage::Starting,
         false,
+        sling::SatDirection::Push,
         PubKeyBytes::from_pubkey(&peer),
     );
 
@@ -627,6 +630,7 @@ fn test_dijkstra_rejects_excessive_cltv_delay() {
         1,
         JobMessage::Starting,
         false,
+        sling::SatDirection::Pull,
         PubKeyBytes::from_pubkey(&dest),
     );
 
@@ -681,6 +685,7 @@ fn test_dijkstra_rejects_cumulative_route_cltv_exceeding_cap() {
         1,
         JobMessage::Starting,
         false,
+        sling::SatDirection::Pull,
         PubKeyBytes::from_pubkey(&dest),
     );
 
@@ -1088,6 +1093,7 @@ fn test_dijkstra_speed() {
         1,
         JobMessage::Starting,
         false,
+        sling::SatDirection::Pull,
         crate::model::PubKeyBytes::from_str(
             "02b3a0d1df18df7121681e994170e8d000c9afc212301249c0fc011f330e141a31",
         )
