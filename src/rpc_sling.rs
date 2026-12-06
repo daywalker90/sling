@@ -748,7 +748,7 @@ pub async fn slingexceptchan(
             } else if a.len() == 2 {
                 let scid = match a.get(1).unwrap() {
                     serde_json::Value::String(s) => ShortChannelId::from_str(s)?,
-                    o => return Err(anyhow!("not a vaild string: {o}")),
+                    o => return Err(anyhow!("not a valid string: {o}")),
                 };
                 (command, Some(scid))
             } else {
@@ -770,12 +770,12 @@ pub async fn slingexceptchan(
             match o.get("scid") {
                 Some(serde_json::Value::String(s)) => (command, Some(ShortChannelId::from_str(s)?)),
                 None => (command, None),
-                o => return Err(anyhow!("not a vaild string for `scid`: {o:?}")),
+                o => return Err(anyhow!("not a valid string for `scid`: {o:?}")),
             }
         }
         e => {
             return Err(anyhow!(
-                "sling-exceptchan: invalid arguments, expected array or object, got {e}"
+                "sling-except-chan: invalid arguments, expected array or object, got {e}"
             ));
         }
     };
@@ -834,7 +834,7 @@ pub async fn slingexceptchan(
         match command {
             opt if opt.eq("list") => Ok(json!(static_excepts)),
             _ => Err(anyhow!(
-                "unknown commmand, did you misspell `list` or forgot the scid?"
+                "unknown command, did you misspell `list` or forgot the scid?"
             )),
         }
     }
@@ -890,12 +890,12 @@ pub async fn slingexceptpeer(
             match o.get("id") {
                 Some(serde_json::Value::String(s)) => (command, Some(PubKeyBytes::from_str(s)?)),
                 None => (command, None),
-                o => return Err(anyhow!("not a vaild string for peer `id`: {o:?}")),
+                o => return Err(anyhow!("not a valid string for peer `id`: {o:?}")),
             }
         }
         e => {
             return Err(anyhow!(
-                "sling-exceptpeer: invalid arguments, expected array or object, got {e}"
+                "sling-except-peer: invalid arguments, expected array or object, got {e}"
             ));
         }
     };
@@ -941,7 +941,7 @@ pub async fn slingexceptpeer(
                 }
                 _ => {
                     return Err(anyhow!(
-                        "Unknown commmand. Use `add`/`remove` and a peer `id` or `list`"
+                        "Unknown command. Use `add`/`remove` and a peer `id` or `list`"
                     ));
                 }
             }
@@ -952,7 +952,7 @@ pub async fn slingexceptpeer(
         match command {
             opt if opt.eq("list") => Ok(json!(static_excepts)),
             _ => Err(anyhow!(
-                "unknown commmand, use `list` or forgot the peer `id`?"
+                "unknown command, use `list` or forgot the peer `id`?"
             )),
         }
     }

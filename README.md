@@ -78,7 +78,7 @@ Liquidity beliefs don't get saved if you run `lightning-cli plugin start /path/t
 * **sling-deletejob** *job* [*delete_stats*]
     * Gracefully stops and removes *job*.
     * ***job*** Either a ShortChannelId of a job or the keyword `all` to delete all jobs.
-    * **delete_stats** Boolean that defaults to false. If set to true it will delete the stats of the job(s) aswell.
+    * ***delete_stats*** Optional boolean. Default is `false`. If `true`, `sling` also deletes the stats for the job(s).
 * **sling-except-chan** *command* [*scid*]
     * Manage channels that will be avoided for all jobs.
     * ***command*** Either `list` to list all current channel exceptions or `add` to add a ShortChannelId to the exceptions or `remove` to remove ShortChannelId previously added.
@@ -101,8 +101,8 @@ You can completely leave out optional (those in ``[]``) arguments, with one exce
 * **amount**: The amount in sats used per rebalance operation.
 * **maxppm**: The max *effective* ppm to use for the rebalances. The effective feeppm is calculated using the amount, feeppm and the base fee.
 * **outppm**: While building the list of channels to pull *from*, choose only the ones where we *effectively* charge <= ``outppm``.
-* **target**: Floating point between ``0`` and ``1``. E.g.: if atleast ``0.7 * channel_capacity`` is on **our** side, the job stops rebalancing and goes into idle. Default is ``0.5``.
-* **maxhops**: Maximum number of hops allowed in a route. A hop is a node that is not us. Default is ``8``.
+* **target**: Floating-point number between ``0`` and ``1``. For example, if at least ``0.7 * channel_capacity`` is on **our** side, the job stops rebalancing and stays idle. Default is ``0.5``.
+* **maxhops**: Maximum number of hops in a route (``2`` to ``20``). A hop is any node other than our node. Default is ``8``.
 * **candidates**: Optional list of our ShortChannelId's to use for rebalancing this channel. E.g.: ``'["704776x2087x5","702776x1087x2"]'`` You can still combine this with ``outppm``.
 * **depleteuptopercent**: How much % to leave the candidates with on the **local** side of the channel as a floating point between 0 and <1. Default is ``0.2``. Also see [Depleteformula](#depleteformula). You can set this globally, see [Options](#options).
 * **depleteuptoamount**: How many sats to leave the candidates with on the **local** side of the channel. Default is ``2000000``sats. Also see [Depleteformula](#depleteformula). You can set this globally, see [Options](#options).
@@ -129,8 +129,8 @@ You can completely leave out optional (those in ``[]``) arguments, with one exce
 * **amount**: The amount in sats used per rebalance operation.
 * **maxppm**: The max *effective* ppm to use for the rebalances. The effective feeppm is calculated using the amount, feeppm and the base fee.
 * **outppm**: While building the list of channels to push *to*, choose only the ones where we *effectively* charge >= ``outppm``.
-* **target**: Floating point between ``0`` and ``1``. E.g.: if atleast ``0.7 * channel_capacity`` is on **their** side, the job stops rebalancing and goes into idle. Default is ``0.5``.
-* **maxhops**: Maximum number of hops allowed in a route. A hop is a node that is not us. Default is ``8``.
+* **target**: Floating-point number between ``0`` and ``1``. For example, if at least ``0.7 * channel_capacity`` is on **their** side, the job stops rebalancing and stays idle. Default is ``0.5``.
+* **maxhops**: Maximum number of hops in a route (``2`` to ``20``). A hop is any node other than our node. Default is ``8``.
 * **candidates**: Optional list of our ShortChannelId's to use for rebalancing this channel. E.g.: ``'["704776x2087x5","702776x1087x2"]'`` You can still combine this with ``outppm``.
 * **depleteuptopercent**: How much % to leave the candidates with on the **remote** side of the channel as a floating point between 0 and <1. Default is ``0.2``. Also see [Depleteformula](#depleteformula). You can set this globally, see [Options](#options).
 * **depleteuptoamount**: How many sats to leave the candidates with on the **remote** side of the channel. Default is ``2000000``sats. Also see [Depleteformula](#depleteformula). You can set this globally, see [Options](#options).
@@ -161,7 +161,7 @@ These are the differences to ``sling-job``:
 Formula is ``min(depleteuptopercent * channel_capacity, depleteuptoamount)``. If you don't set one or both, the global default will be used for one or both respectively instead. You can change the global defaults here: [Options](#options)
 
 # How to set options
-``sling`` is a dynamic plugin with dynamic options, so you can start it after CLN is already running and modify it's options after the plugin is started. You have two different methods of setting the options:
+``sling`` is a dynamic plugin with dynamic options. You can start it while CLN runs and change its options after startup. You have two methods to set options:
 
 1. When starting the plugin dynamically.
 
@@ -175,20 +175,20 @@ You can mix two methods and if you set the same option with different methods, i
 
 # Options
 * ``sling-refresh-aliasmap-interval``: How often to refresh node aliases cache in seconds. Default is every ``3600``s
-* ``sling-reset-liquidity-interval``: After how many minutes to reset liquidity knowledge. Default is ``360``m
+* ``sling-reset-liquidity-interval``: Interval in minutes to reset liquidity knowledge (minimum ``10``m). Default is ``360``m.
 * ``sling-depleteuptopercent``: Up to what percent to pull/push sats from/to candidate channels as floating point between 0 and <1. Also see [Depleteformula](#depleteformula). Default is ``0.2``
 * ``sling-depleteuptoamount``: Up to what amount to pull/push sats from/to candidate channels. Also see [Depleteformula](#depleteformula). Default is ``2000000``sats
-* ``sling-maxhops``: Maximum number of hops allowed in a route. A hop is a node that is not us. Default is ``8``
+* ``sling-maxhops``: Maximum number of hops in a route (``2`` to ``20``). A hop is any node other than our node. Default is ``8``.
 * ``sling-candidates-min-age``: Minimum age of channels to rebalance with in blocks. Default is ``0``
 * ``sling-paralleljobs``: How many routes to take in parallel for any job. Default is ``1``
 * ``sling-timeoutpay``: How long we wait for a rebalance to resolve. After this we just continue with the next route. Default is ``120``s
-* ``sling-max-htlc-count``: Max number of pending htlcs allowed in participating channels (softcap). Should be higher than your highest ``parraleljobs``. Default is ``5``
+* ``sling-max-htlc-count``: Soft limit for pending HTLCs in participating channels. Set this higher than your highest ``paralleljobs`` value. Default is ``5``.
 * ``sling-stats-delete-failures-age``: Max age of failure stats in days and also time window for sling-stats. Default is ``30`` days, use ``0`` to never delete stats based on age
 * ``sling-stats-delete-successes-age``: Max age of success stats in days and also time window for sling-stats. Default is ``30`` days, use ``0`` to never delete stats based on age
 * ``sling-stats-delete-failures-size``: Max number of failure stats per channel. Default is ``10000``, use ``0`` to never delete stats based on count
-* ``sling-stats-delete-successes-size``: Max number of successes stats per channel. Default is ``10000``, use ``0`` to never delete stats based on count
+* ``sling-stats-delete-successes-size``: Maximum number of success stats per channel. Default is ``10000``. Use ``0`` to never delete stats by count.
 * ``sling-inform-layers``: Inform these layers about information gained by failed rebalances. State multiple times if you want to inform more than one layer. Defaults to ``xpay``'s ``xpay`` layer. Not a dynamic option.
-* ``sling-autogo``: If set to ``true`` it will automatically start all rebalance jobs upon sling startup. Defaults to `false`
+* ``sling-autogo``: Set to ``true`` to start all rebalance jobs when ``sling`` starts. Default is ``false``. Not a dynamic option.
 
 # Feedback
 You can report issues, feedback etc. here on github or join this telegram channel: [Telegram](https://t.me/+9UKAom1Jam9hYTY6)
