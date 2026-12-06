@@ -2,7 +2,7 @@
 name = "sling"
 version = "4.3.3"
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.95.0"
 
 [dependencies]
 anyhow = "1.0"
@@ -27,7 +27,7 @@ chrono = { version = "0.4", default-features = false, features = [
     "clock",
 ] }
 rand = "0.10"
-parking_lot = "0.12"
+parking_lot = "0.13"
 bitcoin = "0.32"
 
 log-panics = "2"
