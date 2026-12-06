@@ -203,7 +203,10 @@ pub async fn slingstats(
 
         let mut job_scids: Vec<&ShortChannelId> = jobs.keys().collect();
         for (scid, tasks) in tasks.get_all_tasks() {
-            if tasks.values().any(super::model::Task::is_once) && scid_peer_map.contains_key(scid) {
+            if !jobs.contains_key(scid)
+                && tasks.values().any(super::model::Task::is_once)
+                && scid_peer_map.contains_key(scid)
+            {
                 job_scids.push(scid);
             }
         }
@@ -227,7 +230,8 @@ pub async fn slingstats(
             let mut total_amount_msat: u64 = 0;
             let mut most_recent_completed_at = 0;
             let mut weighted_fee_ppm: u128 = 0;
-            let cutoff = now.saturating_sub(stats_delete_successes_age.saturating_mul(24 * 60 * 60));
+            let cutoff =
+                now.saturating_sub(stats_delete_successes_age.saturating_mul(24 * 60 * 60));
             for success_reb in successes.get(scid).unwrap_or(&Vec::new()) {
                 if stats_delete_successes_age == 0 || success_reb.completed_at >= cutoff {
                     total_amount_msat = total_amount_msat.saturating_add(success_reb.amount_msat);
