@@ -108,24 +108,19 @@ pub async fn write_job(
     remove: bool,
 ) -> Result<BTreeMap<ShortChannelId, Job>, Error> {
     let mut jobs = read_jobs(&sling_dir, plugin.clone()).await?;
-    let job_change;
-    let my_job;
-    {
-        if jobs.contains_key(&chan_id) {
-            if remove {
-                jobs.remove(&chan_id);
-                job_change = "Removing";
-            } else {
-                job_change = "Updating";
-            }
-        } else {
-            job_change = "Creating";
-        }
-    }
     if remove {
-        log::info!("{job_change} job for {chan_id}");
+        if jobs.remove(&chan_id).is_some() {
+            log::info!("Removing job for {chan_id}");
+        } else {
+            log::info!("No job found to remove for {chan_id}");
+        }
     } else {
-        my_job = job.unwrap();
+        let job_change = if jobs.contains_key(&chan_id) {
+            "Updating"
+        } else {
+            "Creating"
+        };
+        let my_job = job.unwrap();
         log::info!("{job_change} job for {chan_id}:");
         log::info!("{my_job}");
         jobs.insert(chan_id, my_job);
