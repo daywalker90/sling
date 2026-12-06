@@ -64,6 +64,7 @@ pub async fn slingjob(
         serde_json::Value::Array(vec![serde_json::to_value(chan_id)?]),
     )
     .await;
+    plugin.state().tasks.lock().remove_task(chan_id);
 
     write_job(plugin.clone(), sling_dir, chan_id, Some(job), false).await?;
     Ok(json!({"result":"success"}))
@@ -143,13 +144,16 @@ pub async fn slinggo(
             ),
         };
         {
-            let tasks = plugin.state().tasks.lock();
+            let mut tasks = plugin.state().tasks.lock();
             if let Some(t) = tasks.get_scid_tasks(chan_id) {
                 if t.values().any(super::model::Task::is_once) && tasks.is_any_active(chan_id) {
                     log::info!("Once-job is currently running for {chan_id}");
                     spawn_fail_count += parallel_jobs;
                     continue;
                 }
+            }
+            if let Some(tm) = tasks.get_scid_tasks_mut(chan_id) {
+                tm.retain(|&id, t| id <= parallel_jobs || t.is_active());
             }
         }
         for i in 1..=parallel_jobs {
