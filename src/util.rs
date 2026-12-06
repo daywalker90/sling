@@ -196,11 +196,9 @@ pub async fn write_excepts<T: ToString>(
         .map(|x| x.to_string())
         .collect::<Vec<_>>();
 
-    fs::write(
-        sling_dir.join(file),
-        serde_json::to_string(&excepts_tostring)?,
-    )
-    .await?;
+    let tmp_file = sling_dir.join(format!("{file}.tmp"));
+    fs::write(&tmp_file, serde_json::to_string(&excepts_tostring)?).await?;
+    fs::rename(&tmp_file, sling_dir.join(file)).await?;
 
     Ok(())
 }
@@ -500,6 +498,17 @@ pub async fn read_except_peers(sling_dir: &PathBuf) -> Result<HashSet<PublicKey>
 
     parse_excepts(excepts_peers_file_content, excepts_peers_file).await
 }
+pub(crate) fn parse_excepts_content(
+    content: &str,
+    excepts_file: &Path,
+) -> Result<Vec<String>, Error> {
+    if content.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(content)
+        .map_err(|e| anyhow!("Failed to parse {}: {e}", excepts_file.display()))
+}
+
 async fn parse_excepts<T: FromStr + std::hash::Hash + Eq>(
     content: Result<String, io::Error>,
     excepts_file: PathBuf,
@@ -508,19 +517,15 @@ async fn parse_excepts<T: FromStr + std::hash::Hash + Eq>(
     let mut excepts: HashSet<T> = HashSet::new();
 
     match content {
-        Ok(file) => excepts_tostring = serde_json::from_str(&file).unwrap_or(Vec::new()),
+        Ok(file) => excepts_tostring = parse_excepts_content(&file, &excepts_file)?,
         Err(e) => {
             if e.kind() == io::ErrorKind::NotFound {
                 log::info!("{} not found. Creating...", excepts_file.display());
                 File::create(excepts_file.clone()).await?;
                 excepts_tostring = Vec::new();
             } else {
-                log::warn!("Could not open {}: {}.", excepts_file.to_str().unwrap(), e);
-                return Err(anyhow!(
-                    "Could not open {}: {}.",
-                    excepts_file.to_str().unwrap(),
-                    e
-                ));
+                log::warn!("Could not open {}: {}.", excepts_file.display(), e);
+                return Err(anyhow!("Could not open {}: {}.", excepts_file.display(), e));
             }
         }
     }
