@@ -102,7 +102,7 @@ You can completely leave out optional (those in ``[]``) arguments, with one exce
 * **maxppm**: The max *effective* ppm to use for the rebalances. The effective feeppm is calculated using the amount, feeppm and the base fee.
 * **outppm**: While building the list of channels to pull *from*, choose only the ones where we *effectively* charge <= ``outppm``.
 * **target**: Floating-point number between ``0`` and ``1``. For example, if at least ``0.7 * channel_capacity`` is on **our** side, the job stops rebalancing and stays idle. Default is ``0.5``.
-* **maxhops**: Maximum number of hops in a route (``2`` to ``20``). A hop is any node other than our node. Default is ``8``.
+* **maxhops**: Maximum number of hops in a route (``1`` to ``19``). A hop is any node other than our node. Default is ``8``.
 * **candidates**: Optional list of our ShortChannelId's to use for rebalancing this channel. E.g.: ``'["704776x2087x5","702776x1087x2"]'`` You can still combine this with ``outppm``.
 * **depleteuptopercent**: How much % to leave the candidates with on the **local** side of the channel as a floating point between 0 and <1. Default is ``0.2``. Also see [Depleteformula](#depleteformula). You can set this globally, see [Options](#options).
 * **depleteuptoamount**: How many sats to leave the candidates with on the **local** side of the channel. Default is ``2000000``sats. Also see [Depleteformula](#depleteformula). You can set this globally, see [Options](#options).
@@ -130,7 +130,7 @@ You can completely leave out optional (those in ``[]``) arguments, with one exce
 * **maxppm**: The max *effective* ppm to use for the rebalances. The effective feeppm is calculated using the amount, feeppm and the base fee.
 * **outppm**: While building the list of channels to push *to*, choose only the ones where we *effectively* charge >= ``outppm``.
 * **target**: Floating-point number between ``0`` and ``1``. For example, if at least ``0.7 * channel_capacity`` is on **their** side, the job stops rebalancing and stays idle. Default is ``0.5``.
-* **maxhops**: Maximum number of hops in a route (``2`` to ``20``). A hop is any node other than our node. Default is ``8``.
+* **maxhops**: Maximum number of hops in a route (``1`` to ``19``). A hop is any node other than our node. Default is ``8``.
 * **candidates**: Optional list of our ShortChannelId's to use for rebalancing this channel. E.g.: ``'["704776x2087x5","702776x1087x2"]'`` You can still combine this with ``outppm``.
 * **depleteuptopercent**: How much % to leave the candidates with on the **remote** side of the channel as a floating point between 0 and <1. Default is ``0.2``. Also see [Depleteformula](#depleteformula). You can set this globally, see [Options](#options).
 * **depleteuptoamount**: How many sats to leave the candidates with on the **remote** side of the channel. Default is ``2000000``sats. Also see [Depleteformula](#depleteformula). You can set this globally, see [Options](#options).
@@ -178,7 +178,7 @@ You can mix two methods and if you set the same option with different methods, i
 * ``sling-reset-liquidity-interval``: Interval in minutes to reset liquidity knowledge (minimum ``1``m). Default is ``360``m.
 * ``sling-depleteuptopercent``: Up to what percent to pull/push sats from/to candidate channels as floating point between 0 and <1. Also see [Depleteformula](#depleteformula). Default is ``0.2``
 * ``sling-depleteuptoamount``: Up to what amount to pull/push sats from/to candidate channels. Also see [Depleteformula](#depleteformula). Default is ``2000000``sats
-* ``sling-maxhops``: Maximum number of hops in a route (``2`` to ``20``). A hop is any node other than our node. Default is ``8``.
+* ``sling-maxhops``: Maximum number of hops in a route (``1`` to ``19``). A hop is any node other than our node. Default is ``8``.
 * ``sling-candidates-min-age``: Minimum age of channels to rebalance with in blocks. Default is ``0``
 * ``sling-paralleljobs``: How many routes to take in parallel for any job. Default is ``1``
 * ``sling-timeoutpay``: How long we wait for a rebalance to resolve. After this we just continue with the next route. Default is ``120``s

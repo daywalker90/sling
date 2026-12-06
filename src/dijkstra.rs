@@ -79,7 +79,7 @@ pub fn dijkstra(
         }
         let current_node = *scores.get(&node).unwrap();
         let current_hops = current_node.hops;
-        if current_hops + 2 > job.get_maxhops(config.maxhops) {
+        if current_hops >= job.get_maxhops(config.maxhops) {
             continue;
         }
         // Inbound fee is charged by `node` on the channel it received the HTLC from.
@@ -131,7 +131,8 @@ pub fn dijkstra(
                         direction: 1 - scid.direction,
                     })
                     .and_then(|s| s.inbound_fee);
-                let goal_cost = edge_cost(&slingchan.channel_state, goal_inbound_fee, job.amount_msat);
+                let goal_cost =
+                    edge_cost(&slingchan.channel_state, goal_inbound_fee, job.amount_msat);
                 next_score = next_score.saturating_add(goal_cost);
             }
             // debug!(

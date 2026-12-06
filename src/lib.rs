@@ -220,11 +220,7 @@ impl Job {
         Ok(target_cap)
     }
     pub fn get_maxhops(&self, config_maxhops: u8) -> u8 {
-        if let Some(mh) = self.maxhops {
-            mh.saturating_add(1)
-        } else {
-            config_maxhops.saturating_add(1)
-        }
+        self.maxhops.unwrap_or(config_maxhops)
     }
     pub fn get_target(&self) -> f64 {
         self.target.unwrap_or(0.5)
