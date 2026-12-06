@@ -140,7 +140,7 @@ pub async fn htlc_handler(
             let pi = pays.remove(&payment_hash).unwrap();
             log::debug!("resolving htlc. payment_hash: {payment_hash}");
             Ok(json!({"result":"resolve","payment_key":pi.preimage}))
-        } else if let Some(peer_id) = {
+        } else if let Some(peer_id) = hook.peer_id.or_else(|| {
             let peer_channels = plugin.state().peer_channels.lock();
             peer_channels
                 .get(&hook.htlc.short_channel_id)
@@ -152,7 +152,7 @@ pub async fn htlc_handler(
                     })
                 })
                 .map(|c| c.peer_id)
-        } {
+        }) {
             if !matching_scid {
                 log::info!(
                     "NOT resolving HTLC from {peer_id}: WRONG SCID: {} EXPECTED: {}. \
@@ -250,7 +250,10 @@ pub async fn block_added(plugin: Plugin<PluginState>, v: serde_json::Value) -> R
         return Err(anyhow!("could not read block notification"));
     };
     if let Some(h) = block.get("height") {
-        *plugin.state().blockheight.lock() = u32::try_from(h.as_u64().unwrap())?;
+        let height = h
+            .as_u64()
+            .ok_or_else(|| anyhow!("invalid height for block"))?;
+        *plugin.state().blockheight.lock() = u32::try_from(height)?;
     } else {
         return Err(anyhow!("could not find height for block"));
     }
