@@ -193,29 +193,37 @@ pub async fn refresh_graph(plugin: Plugin<PluginState>) -> Result<(), Error> {
                     {
                         continue;
                     }
+                    let Some(scid) = chan.short_channel_id else {
+                        continue;
+                    };
+                    let Some(direction) = chan.direction else {
+                        log::debug!("{scid} is missing direction field");
+                        continue;
+                    };
                     let local_alias = chan.alias.as_ref().and_then(|l| l.local);
                     let remote_alias = chan.alias.as_ref().and_then(|l| l.remote);
                     let Some(updates) = &chan.updates else {
-                        log::debug!(
-                            "{} is missing updates field",
-                            chan.short_channel_id.unwrap()
-                        );
+                        log::debug!("{scid} is missing updates field");
+                        continue;
+                    };
+                    let Ok(local_base_fee) =
+                        u32::try_from(Amount::msat(&updates.local.fee_base_msat))
+                    else {
+                        log::debug!("{scid} local fee_base_msat exceeds u32::MAX");
                         continue;
                     };
 
                     lngraph.insert(
                         ShortChannelIdDir {
-                            short_channel_id: chan.short_channel_id.unwrap(),
-                            direction: chan.direction.unwrap(),
+                            short_channel_id: scid,
+                            direction,
                         },
                         ShortChannelIdDirState {
                             source: my_pubkey,
                             destination: PubKeyBytes::from_pubkey(&chan.peer_id),
                             scid_alias: local_alias,
                             fee_per_millionth: updates.local.fee_proportional_millionths,
-                            base_fee_millisatoshi: u32::try_from(Amount::msat(
-                                &updates.local.fee_base_msat,
-                            ))?,
+                            base_fee_millisatoshi: local_base_fee,
                             htlc_maximum_msat: updates.local.htlc_maximum_msat,
                             htlc_minimum_msat: updates.local.htlc_minimum_msat,
                             delay: updates.local.cltv_expiry_delta,
@@ -227,19 +235,23 @@ pub async fn refresh_graph(plugin: Plugin<PluginState>) -> Result<(), Error> {
                     );
 
                     if let Some(remote_updates) = &updates.remote {
+                        let Ok(remote_base_fee) =
+                            u32::try_from(Amount::msat(&remote_updates.fee_base_msat))
+                        else {
+                            log::debug!("{scid} remote fee_base_msat exceeds u32::MAX");
+                            continue;
+                        };
                         lngraph.insert(
                             ShortChannelIdDir {
-                                short_channel_id: chan.short_channel_id.unwrap(),
-                                direction: chan.direction.unwrap() ^ 1,
+                                short_channel_id: scid,
+                                direction: direction ^ 1,
                             },
                             ShortChannelIdDirState {
                                 source: PubKeyBytes::from_pubkey(&chan.peer_id),
                                 destination: my_pubkey,
                                 scid_alias: remote_alias,
                                 fee_per_millionth: remote_updates.fee_proportional_millionths,
-                                base_fee_millisatoshi: u32::try_from(Amount::msat(
-                                    &remote_updates.fee_base_msat,
-                                ))?,
+                                base_fee_millisatoshi: remote_base_fee,
                                 htlc_maximum_msat: remote_updates.htlc_maximum_msat,
                                 htlc_minimum_msat: remote_updates.htlc_minimum_msat,
                                 delay: remote_updates.cltv_expiry_delta,
@@ -251,9 +263,8 @@ pub async fn refresh_graph(plugin: Plugin<PluginState>) -> Result<(), Error> {
                         );
                     } else {
                         log::debug!(
-                            "No remote gossip found for private channel {}, \
-                            not adding that direction to graph",
-                            chan.short_channel_id.unwrap()
+                            "No remote gossip found for private channel {scid}, \
+                            not adding that direction to graph"
                         );
                     }
                 }
@@ -348,8 +359,8 @@ pub async fn clear_stats(plugin: Plugin<PluginState>) -> Result<(), Error> {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_secs();
-            let succ_age =
-                sys_time_now.saturating_sub(stats_delete_successes_age.saturating_mul(24 * 60 * 60));
+            let succ_age = sys_time_now
+                .saturating_sub(stats_delete_successes_age.saturating_mul(24 * 60 * 60));
             let fail_age =
                 sys_time_now.saturating_sub(stats_delete_failures_age.saturating_mul(24 * 60 * 60));
             for (chan_id, rebs) in successes {

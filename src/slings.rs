@@ -178,22 +178,29 @@ pub async fn sling(
                 &mut success_route,
                 &actual_candidates,
             );
-            if nr.is_err() || nr.as_ref().unwrap().is_empty() {
-                log::info!("{task_ident}: could not find a dijkstra route. Sleeping...");
-                plugin
-                    .state()
-                    .tasks
-                    .lock()
-                    .set_state(&task_ident, JobMessage::NoRoute);
-                if job.onceamount_msat.is_some() {
-                    time::sleep(Duration::from_secs(1)).await;
-                    break 'outer;
+            match nr {
+                Ok(r) if !r.is_empty() => r,
+                res => {
+                    log::info!("{task_ident}: could not find a dijkstra route. Sleeping...");
+                    {
+                        let mut tasks = plugin.state().tasks.lock();
+                        if res.is_ok()
+                            || tasks
+                                .get_task(&task_ident)
+                                .is_none_or(|t| t.get_state() != JobMessage::ChanNotInGraph)
+                        {
+                            tasks.set_state(&task_ident, JobMessage::NoRoute);
+                        }
+                    }
+                    if job.onceamount_msat.is_some() {
+                        time::sleep(Duration::from_secs(1)).await;
+                        break 'outer;
+                    }
+                    success_route = None;
+                    my_sleep(plugin.clone(), 600, &task_ident).await;
+                    continue 'outer;
                 }
-                success_route = None;
-                my_sleep(plugin.clone(), 600, &task_ident).await;
-                continue 'outer;
             }
-            nr.unwrap()
         };
 
         let fee_ppm_effective = feeppm_effective_from_amts(
@@ -400,6 +407,32 @@ fn build_except_chans(
     excepts
 }
 
+pub(crate) fn is_prev_route_allowed(
+    prev_route: &[SendpayRoute],
+    excepts: &[ShortChannelIdDir],
+    config: &Config,
+) -> bool {
+    if prev_route.iter().any(|hop| {
+        hop.id.is_some_and(|id| {
+            config
+                .exclude_peers
+                .contains(&PubKeyBytes::from_pubkey(&id))
+        })
+    }) {
+        return false;
+    }
+    if prev_route.len() > 2 {
+        for hop in &prev_route[1..prev_route.len() - 1] {
+            if let Some(scid) = hop.channel {
+                if excepts.iter().any(|e| e.short_channel_id == scid) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 fn next_route(
     plugin: &Plugin<PluginState>,
@@ -421,34 +454,36 @@ fn next_route(
 
     let mut route = Vec::new();
     if let Some(prev_route) = success_route {
-        if match job.sat_direction {
-            SatDirection::Pull => actual_candidates.iter().any(|c| {
-                c == &prev_route.first().unwrap().channel.unwrap()
-                    || peer_channels
-                        .get(c)
-                        .and_then(|chan| {
-                            chan.alias.as_ref().and_then(|alias| {
-                                alias.local.map(|local_alias| {
-                                    local_alias == prev_route.first().unwrap().channel.unwrap()
+        if is_prev_route_allowed(prev_route, excepts, config)
+            && match job.sat_direction {
+                SatDirection::Pull => actual_candidates.iter().any(|c| {
+                    c == &prev_route.first().unwrap().channel.unwrap()
+                        || peer_channels
+                            .get(c)
+                            .and_then(|chan| {
+                                chan.alias.as_ref().and_then(|alias| {
+                                    alias.local.map(|local_alias| {
+                                        local_alias == prev_route.first().unwrap().channel.unwrap()
+                                    })
                                 })
                             })
-                        })
-                        .unwrap_or(false)
-            }),
-            SatDirection::Push => actual_candidates.iter().any(|c| {
-                c == &prev_route.last().unwrap().channel.unwrap()
-                    || peer_channels
-                        .get(c)
-                        .and_then(|chan| {
-                            chan.alias.as_ref().and_then(|alias| {
-                                alias.remote.map(|remote_alias| {
-                                    remote_alias == prev_route.last().unwrap().channel.unwrap()
+                            .unwrap_or(false)
+                }),
+                SatDirection::Push => actual_candidates.iter().any(|c| {
+                    c == &prev_route.last().unwrap().channel.unwrap()
+                        || peer_channels
+                            .get(c)
+                            .and_then(|chan| {
+                                chan.alias.as_ref().and_then(|alias| {
+                                    alias.remote.map(|remote_alias| {
+                                        remote_alias == prev_route.last().unwrap().channel.unwrap()
+                                    })
                                 })
                             })
-                        })
-                        .unwrap_or(false)
-            }),
-        } {
+                            .unwrap_or(false)
+                }),
+            }
+        {
             route.clone_from(prev_route);
         } else {
             *success_route = None;
@@ -489,6 +524,8 @@ fn next_route(
             } else {
                 task.parallel_ban = None;
             }
+        } else {
+            task.parallel_ban = None;
         }
     } else {
         task.parallel_ban = None;
@@ -524,12 +561,20 @@ async fn health_check(
             }
         };
 
-    if job.is_balanced(&channel, &task_ident.get_chan_id())
-        || match job.sat_direction {
-            SatDirection::Pull => Amount::msat(&channel.receivable_msat.unwrap()) < job.amount_msat,
-            SatDirection::Push => Amount::msat(&channel.spendable_msat.unwrap()) < job.amount_msat,
-        }
-    {
+    let available_msat = match job.sat_direction {
+        SatDirection::Pull => Amount::msat(
+            &channel
+                .receivable_msat
+                .ok_or_else(|| anyhow!("{task_ident}: channel is missing receivable_msat"))?,
+        ),
+        SatDirection::Push => Amount::msat(
+            &channel
+                .spendable_msat
+                .ok_or_else(|| anyhow!("{task_ident}: channel is missing spendable_msat"))?,
+        ),
+    };
+
+    if job.is_balanced(&channel, &task_ident.get_chan_id())? || available_msat < job.amount_msat {
         log::info!("{task_ident}: already balanced. Taking a break...");
         plugin
             .state()
@@ -612,6 +657,12 @@ fn build_candidatelist(
 
     let depleteuptopercent = job.get_depleteuptopercent(config.depleteuptopercent);
     let depleteuptoamount = job.get_depleteuptoamount_msat(config.depleteuptoamount);
+    let min_liquidity_target = job.amount_msat.checked_add(10_000_000).ok_or_else(|| {
+        anyhow!(
+            "{task_ident}: job amount_msat ({}) overflowed liquidity target",
+            job.amount_msat
+        )
+    })?;
 
     for channel in peer_channels.values() {
         let Some(scid) = channel.short_channel_id else {
@@ -622,7 +673,10 @@ fn build_candidatelist(
             );
             continue;
         };
-        let direction = channel.direction.unwrap();
+        let Some(direction) = channel.direction else {
+            log::trace!("{task_ident}: build_candidatelist: {scid} is missing direction");
+            continue;
+        };
 
         if scid == task_ident.get_chan_id() {
             continue;
@@ -727,7 +781,7 @@ fn build_candidatelist(
                     continue;
                 }
                 let liquidity_target = max(
-                    job.amount_msat.saturating_add(10_000_000),
+                    min_liquidity_target,
                     min(
                         (depleteuptopercent * total_msat as f64) as u64,
                         depleteuptoamount,
@@ -752,7 +806,9 @@ fn build_candidatelist(
             }
             SatDirection::Push => {
                 let Some(receivable_msat) = channel.receivable_msat.map(|a| a.msat()) else {
-                    log::trace!("{task_ident}: build_candidatelist: {scid} missing receivable_msat");
+                    log::trace!(
+                        "{task_ident}: build_candidatelist: {scid} missing receivable_msat"
+                    );
                     continue;
                 };
                 if receivable_msat < job.amount_msat {
@@ -764,13 +820,19 @@ fn build_candidatelist(
                     continue;
                 }
                 let liquidity_target = max(
-                    job.amount_msat.saturating_add(10_000_000),
+                    min_liquidity_target,
                     min(
                         (depleteuptopercent * total_msat as f64) as u64,
                         depleteuptoamount,
                     ),
                 );
-                let remote_msat = total_msat.saturating_sub(to_us_msat);
+                let Some(remote_msat) = total_msat.checked_sub(to_us_msat) else {
+                    log::warn!(
+                        "{task_ident}: build_candidatelist: {scid} to_us_msat ({to_us_msat}) \
+                        exceeds total_msat ({total_msat})"
+                    );
+                    continue;
+                };
                 if remote_msat <= liquidity_target {
                     log::trace!(
                         "{task_ident}: build_candidatelist: {scid} does not have enough \

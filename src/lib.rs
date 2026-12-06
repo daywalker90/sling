@@ -152,54 +152,72 @@ impl Job {
         &self,
         channel: &ListpeerchannelsChannels,
         chan_id: &ShortChannelId,
-    ) -> bool {
-        let target_cap = self.target_cap(channel);
+    ) -> Result<bool, Error> {
+        let target_cap = self.target_cap(channel)?;
         if self.onceamount_msat.is_none() {
             log::debug!("{}: target: {}sats", chan_id, target_cap / 1_000);
         }
 
-        let channel_msat = Amount::msat(&channel.total_msat.unwrap());
-        let to_us_msat = Amount::msat(&channel.to_us_msat.unwrap());
+        let channel_msat = Amount::msat(
+            &channel
+                .total_msat
+                .ok_or_else(|| anyhow!("{chan_id}: channel is missing total_msat"))?,
+        );
+        let to_us_msat = Amount::msat(
+            &channel
+                .to_us_msat
+                .ok_or_else(|| anyhow!("{chan_id}: channel is missing to_us_msat"))?,
+        );
 
         match self.sat_direction {
-            SatDirection::Pull => to_us_msat >= target_cap,
-            SatDirection::Push => channel_msat - to_us_msat >= target_cap,
+            SatDirection::Pull => Ok(to_us_msat >= target_cap),
+            SatDirection::Push => {
+                let to_them_msat = channel_msat.checked_sub(to_us_msat).ok_or_else(|| {
+                    anyhow!(
+                        "{chan_id}: channel to_us_msat ({to_us_msat}) exceeds total_msat ({channel_msat})"
+                    )
+                })?;
+                Ok(to_them_msat >= target_cap)
+            }
         }
     }
-    pub fn target_cap(&self, channel: &ListpeerchannelsChannels) -> u64 {
+    pub fn target_cap(&self, channel: &ListpeerchannelsChannels) -> Result<u64, Error> {
         let target = self.get_target();
 
-        let total_msat = Amount::msat(&channel.total_msat.unwrap());
+        let total_msat = Amount::msat(
+            &channel
+                .total_msat
+                .ok_or_else(|| anyhow!("channel is missing total_msat"))?,
+        );
         if self.onceamount_msat.is_some() {
-            return total_msat;
+            return Ok(total_msat);
         }
-        let their_reserve_msat = Amount::msat(&channel.their_reserve_msat.unwrap());
-        let our_reserve_msat = Amount::msat(&channel.our_reserve_msat.unwrap());
+        let reserve_msat = match self.sat_direction {
+            SatDirection::Pull => Amount::msat(
+                &channel
+                    .their_reserve_msat
+                    .ok_or_else(|| anyhow!("channel is missing their_reserve_msat"))?,
+            ),
+            SatDirection::Push => Amount::msat(
+                &channel
+                    .our_reserve_msat
+                    .ok_or_else(|| anyhow!("channel is missing our_reserve_msat"))?,
+            ),
+        };
 
         let mut target_cap = (total_msat as f64 * target) as u64;
-        match self.sat_direction {
-            SatDirection::Pull => {
-                let max_cap = total_msat
-                    .saturating_sub(their_reserve_msat)
-                    .saturating_sub(1_000);
-                if target_cap >= max_cap {
-                    target_cap = total_msat
-                        .saturating_sub(their_reserve_msat)
-                        .saturating_sub(2_000);
-                }
-            }
-            SatDirection::Push => {
-                let max_cap = total_msat
-                    .saturating_sub(our_reserve_msat)
-                    .saturating_sub(1_000);
-                if target_cap >= max_cap {
-                    target_cap = total_msat
-                        .saturating_sub(our_reserve_msat)
-                        .saturating_sub(2_000);
-                }
-            }
+        let max_cap = total_msat
+            .checked_sub(reserve_msat)
+            .and_then(|v| v.checked_sub(1_000))
+            .ok_or_else(|| {
+                anyhow!("channel total_msat ({total_msat}) too small for reserve ({reserve_msat})")
+            })?;
+        if target_cap >= max_cap {
+            target_cap = max_cap.checked_sub(1_000).ok_or_else(|| {
+                anyhow!("channel total_msat ({total_msat}) too small for reserve ({reserve_msat})")
+            })?;
         }
-        target_cap
+        Ok(target_cap)
     }
     pub fn get_maxhops(&self, config_maxhops: u8) -> u8 {
         if let Some(mh) = self.maxhops {
