@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Error, anyhow};
+use anyhow::Error;
 use cln_plugin::Plugin;
 use cln_rpc::{
     ClnRpc,
@@ -14,8 +14,7 @@ use cln_rpc::{
     primitives::{Amount, ChannelState, ShortChannelIdDir},
 };
 use tokio::{
-    fs::OpenOptions,
-    io::AsyncWriteExt,
+    fs,
     time::{self, Instant},
 };
 
@@ -105,7 +104,7 @@ pub async fn refresh_graph(plugin: Plugin<PluginState>) -> Result<(), Error> {
     let mut reader = BufReader::new(gossip_file);
 
     let mut store_hint = None;
-    let mut reset_graph = false;
+    let mut reset_graph = true;
 
     let interval;
     {
@@ -142,6 +141,7 @@ pub async fn refresh_graph(plugin: Plugin<PluginState>) -> Result<(), Error> {
                                 store_hint = Some(ns);
                             } else {
                                 store_hint = None;
+                                reset_graph = true;
                             }
                             log::info!("Gossip store ended, reopening file...");
 
@@ -151,6 +151,7 @@ pub async fn refresh_graph(plugin: Plugin<PluginState>) -> Result<(), Error> {
                             is_startup = true;
                         }
                         Ok(None) => {
+                            store_hint = None;
                             break;
                         }
                         Err(e) => {
@@ -393,19 +394,23 @@ pub async fn clear_stats(plugin: Plugin<PluginState>) -> Result<(), Error> {
                     chan_id,
                     filtered_rebs_len - pruned_rebs.len()
                 );
+                if pruned_rebs.len() == rebs_len {
+                    continue;
+                }
+                let file_path = sling_dir.join(chan_id.to_string() + "_" + SUCCESSES_SUFFIX);
+                if pruned_rebs.is_empty() {
+                    let _ = fs::remove_file(&file_path).await;
+                    continue;
+                }
                 let mut content: Vec<u8> = vec![];
                 for reb in &pruned_rebs {
                     let serialized = serde_json::to_string(&reb)?;
                     content.extend(format!("{serialized}\n").as_bytes());
                 }
 
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .open(sling_dir.join(chan_id.to_string() + "_" + SUCCESSES_SUFFIX))
-                    .await?;
-                file.write_all(&content).await?;
+                let tmp_path = sling_dir.join(format!("{chan_id}_{SUCCESSES_SUFFIX}.tmp"));
+                fs::write(&tmp_path, &content).await?;
+                fs::rename(&tmp_path, &file_path).await?;
             }
             for (chan_id, rebs) in failures {
                 let rebs_len = rebs.len();
@@ -437,19 +442,23 @@ pub async fn clear_stats(plugin: Plugin<PluginState>) -> Result<(), Error> {
                     chan_id,
                     filtered_rebs_len - pruned_rebs.len()
                 );
+                if pruned_rebs.len() == rebs_len {
+                    continue;
+                }
+                let file_path = sling_dir.join(chan_id.to_string() + "_" + FAILURES_SUFFIX);
+                if pruned_rebs.is_empty() {
+                    let _ = fs::remove_file(&file_path).await;
+                    continue;
+                }
                 let mut content: Vec<u8> = vec![];
                 for reb in &pruned_rebs {
                     let serialized = serde_json::to_string(&reb)?;
                     content.extend(format!("{serialized}\n").as_bytes());
                 }
 
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .open(sling_dir.join(chan_id.to_string() + "_" + FAILURES_SUFFIX))
-                    .await?;
-                file.write_all(&content).await?;
+                let tmp_path = sling_dir.join(format!("{chan_id}_{FAILURES_SUFFIX}.tmp"));
+                fs::write(&tmp_path, &content).await?;
+                fs::rename(&tmp_path, &file_path).await?;
             }
             log::debug!("Pruned stats successfully in {}s!", now.elapsed().as_secs());
         }
@@ -485,10 +494,11 @@ pub async fn read_askrene_liquidity(plugin: Plugin<PluginState>) -> Result<(), E
                 continue;
             };
 
-            let xpay_layer = xpay_layer_resp
-                .layers
-                .first()
-                .ok_or_else(|| anyhow!("no xpay layer"))?;
+            let Some(xpay_layer) = xpay_layer_resp.layers.first() else {
+                log::debug!("askrene did not create xpay layer yet");
+                time::sleep(Duration::from_secs(1)).await;
+                continue;
+            };
             let mut liquidity = plugin.state().liquidity.lock();
             let mut counter = 0;
             for belief in &xpay_layer.constraints {
@@ -522,7 +532,7 @@ pub async fn read_askrene_liquidity(plugin: Plugin<PluginState>) -> Result<(), E
                 }
             }
             log::info!(
-                "Read {} askerene liquidity constraints in {}ms!",
+                "Read {} askrene liquidity constraints in {}ms!",
                 counter,
                 now.elapsed().as_millis()
             );
