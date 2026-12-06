@@ -175,7 +175,7 @@ You can mix two methods and if you set the same option with different methods, i
 
 # Options
 * ``sling-refresh-aliasmap-interval``: How often to refresh node aliases cache in seconds. Default is every ``3600``s
-* ``sling-reset-liquidity-interval``: Interval in minutes to reset liquidity knowledge (minimum ``10``m). Default is ``360``m.
+* ``sling-reset-liquidity-interval``: Interval in minutes to reset liquidity knowledge (minimum ``1``m). Default is ``360``m.
 * ``sling-depleteuptopercent``: Up to what percent to pull/push sats from/to candidate channels as floating point between 0 and <1. Also see [Depleteformula](#depleteformula). Default is ``0.2``
 * ``sling-depleteuptoamount``: Up to what amount to pull/push sats from/to candidate channels. Also see [Depleteformula](#depleteformula). Default is ``2000000``sats
 * ``sling-maxhops``: Maximum number of hops in a route (``2`` to ``20``). A hop is any node other than our node. Default is ``8``.

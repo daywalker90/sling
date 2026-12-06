@@ -132,7 +132,7 @@ async fn async_main() -> Result<(), anyhow::Error> {
         ConfigOption::new_i64_with_default(
             OPT_RESET_LIQUIDITY_INTERVAL,
             360,
-            "Interval in minutes to reset liquidity knowledge (minimum `10`). Default is `360`",
+            "Interval in minutes to reset liquidity knowledge (minimum `1`). Default is `360`",
         )
         .dynamic();
     let opt_depleteuptopercent: DefaultStringConfigOption = ConfigOption::new_str_with_default(

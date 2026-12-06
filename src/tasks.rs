@@ -298,8 +298,8 @@ pub async fn refresh_graph(plugin: Plugin<PluginState>) -> Result<(), Error> {
 
 pub async fn refresh_liquidity(plugin: Plugin<PluginState>) -> Result<(), Error> {
     loop {
+        let interval = plugin.state().config.lock().reset_liquidity_interval;
         {
-            let interval = plugin.state().config.lock().reset_liquidity_interval;
             let now = Instant::now();
             let timestamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -314,7 +314,7 @@ pub async fn refresh_liquidity(plugin: Plugin<PluginState>) -> Result<(), Error>
                 now.elapsed().as_millis()
             );
         }
-        time::sleep(Duration::from_secs(120)).await;
+        time::sleep(Duration::from_secs(interval.saturating_mul(60).min(120))).await;
     }
 }
 
