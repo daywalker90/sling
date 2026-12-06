@@ -99,7 +99,7 @@ fn parse_option(name: &str, value: &serde_json::Value) -> Result<options::Value,
     }
 }
 
-fn validate_u64_input(
+pub(crate) fn validate_u64_input(
     value: u64,
     var_name: &str,
     gteq: u64,
@@ -112,22 +112,20 @@ fn validate_u64_input(
     }
 
     if let Some(factor) = time_factor_to_secs {
-        if !is_valid_hour_timestamp(value.saturating_mul(factor)) {
+        let now_secs = Utc::now().timestamp().unsigned_abs();
+        let max_exclusive = now_secs.div_ceil(factor);
+        if value >= max_exclusive {
             return Err(anyhow!(
                 "{} needs to be a positive number and smaller than {}, \
             not `{}`.",
                 var_name,
-                Utc::now().timestamp().unsigned_abs(),
+                max_exclusive,
                 value
             ));
         }
     }
 
     Ok(value)
-}
-
-fn is_valid_hour_timestamp(val: u64) -> bool {
-    Utc::now().timestamp().unsigned_abs() > val
 }
 
 #[allow(clippy::cast_sign_loss)]
