@@ -145,7 +145,7 @@ def test_option_errors(node_factory, get_plugin):  # noqa: F811
         }
     )
     assert node.daemon.is_in_log(
-        r"sling-maxhops must be " r"greater than or equal to 2"
+        r"sling-maxhops must be " r"greater than or equal to 1"
     )
 
     node = node_factory.get_node(

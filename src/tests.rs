@@ -799,40 +799,165 @@ fn test_maxhops_bounds_and_no_u8_overflow() {
 
     let job_default = Job::new(sling::SatDirection::Pull, 10_000, Some(100), 100);
     assert_eq!(job_default.get_maxhops(u8::MAX), u8::MAX);
+    assert_eq!(job_default.get_maxhops(8), 8);
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
     let config = make_test_config(make_pubkey(1));
-    assert!(
-        rt.block_on(parse_job(
-            json!({
-                "scid": "100x1x0",
-                "direction": "pull",
-                "amount": 10_000,
-                "maxppm": 500,
-                "outppm": 500,
-                "maxhops": 255,
-            }),
-            &config,
-        ))
-        .is_err()
+
+    for bad_mh in [0, 20, 255] {
+        assert!(
+            rt.block_on(parse_job(
+                json!({
+                    "scid": "100x1x0",
+                    "direction": "pull",
+                    "amount": 10_000,
+                    "maxppm": 500,
+                    "outppm": 500,
+                    "maxhops": bad_mh,
+                }),
+                &config,
+            ))
+            .is_err(),
+            "expected error for maxhops={bad_mh}"
+        );
+        assert!(
+            rt.block_on(parse_once_job(
+                json!({
+                    "scid": "100x1x0",
+                    "direction": "pull",
+                    "amount": 10_000,
+                    "onceamount": 20_000,
+                    "maxppm": 500,
+                    "outppm": 500,
+                    "maxhops": bad_mh,
+                }),
+                &config,
+            ))
+            .is_err(),
+            "expected error for once maxhops={bad_mh}"
+        );
+    }
+
+    for good_mh in [1, 19] {
+        assert!(
+            rt.block_on(parse_job(
+                json!({
+                    "scid": "100x1x0",
+                    "direction": "pull",
+                    "amount": 10_000,
+                    "maxppm": 500,
+                    "outppm": 500,
+                    "maxhops": good_mh,
+                }),
+                &config,
+            ))
+            .is_ok(),
+            "expected ok for maxhops={good_mh}"
+        );
+        assert!(
+            rt.block_on(parse_once_job(
+                json!({
+                    "scid": "100x1x0",
+                    "direction": "pull",
+                    "amount": 10_000,
+                    "onceamount": 20_000,
+                    "maxppm": 500,
+                    "outppm": 500,
+                    "maxhops": good_mh,
+                }),
+                &config,
+            ))
+            .is_ok(),
+            "expected ok for once maxhops={good_mh}"
+        );
+    }
+}
+
+#[test]
+fn test_dijkstra_maxhops_counts_non_us_nodes() {
+    use crate::model::PubKeyBytes;
+
+    let us = make_pubkey(1);
+    let peer_a = make_pubkey(2);
+    let peer_b = make_pubkey(3);
+
+    // 1-peer 2-channel cycle: us --chan_a--> peer_a --chan_b--> us
+    let chan_a = ShortChannelId::from_str("880x1x0").unwrap();
+    let chan_b = ShortChannelId::from_str("880x2x0").unwrap();
+    // 2-peer triangle: us --chan_a--> peer_a --chan_ab--> peer_b --chan_bu--> us
+    let chan_ab = ShortChannelId::from_str("880x3x0").unwrap();
+    let chan_bu = ShortChannelId::from_str("880x4x0").unwrap();
+
+    let mut graph = LnGraph::new();
+    insert_edge(&mut graph, chan_a, us, peer_a, 0, 0, 34, None);
+    insert_edge(&mut graph, chan_b, peer_a, us, 10, 0, 34, None);
+    insert_edge(&mut graph, chan_ab, peer_a, peer_b, 10, 0, 34, None);
+    insert_edge(&mut graph, chan_bu, peer_b, us, 10, 0, 34, None);
+
+    let mut config = make_test_config(us);
+    config.cltv_delta = 34;
+    config.cltv_final = 18;
+
+    // maxhops = 1 must find the 1-peer cycle (sendpay_route.len() == 2)
+    let mut job_1hop = Job::new(sling::SatDirection::Pull, 100_000, Some(100), 500);
+    job_1hop.add_maxhops(1);
+    let mut task_a = Task::new(
+        chan_b,
+        1,
+        JobMessage::Starting,
+        false,
+        sling::SatDirection::Pull,
+        PubKeyBytes::from_pubkey(&peer_a),
     );
-    assert!(
-        rt.block_on(parse_once_job(
-            json!({
-                "scid": "100x1x0",
-                "direction": "pull",
-                "amount": 10_000,
-                "onceamount": 20_000,
-                "maxppm": 500,
-                "outppm": 500,
-                "maxhops": 255,
-            }),
-            &config,
-        ))
-        .is_err()
+    let route_1 = dijkstra(
+        &config,
+        &graph,
+        &job_1hop,
+        &mut task_a,
+        &[chan_a],
+        &[],
+        &HashMap::new(),
+    )
+    .unwrap();
+    assert_eq!(route_1.len(), 2);
+
+    // maxhops = 1 must NOT reach peer_b (requires 2 non-us nodes)
+    let mut task_b = Task::new(
+        chan_bu,
+        1,
+        JobMessage::Starting,
+        false,
+        sling::SatDirection::Pull,
+        PubKeyBytes::from_pubkey(&peer_b),
     );
+    let route_b_1 = dijkstra(
+        &config,
+        &graph,
+        &job_1hop,
+        &mut task_b,
+        &[chan_a],
+        &[],
+        &HashMap::new(),
+    )
+    .unwrap();
+    assert!(route_b_1.is_empty());
+
+    // maxhops = 2 MUST reach peer_b (sendpay_route.len() == 3)
+    let mut job_2hop = Job::new(sling::SatDirection::Pull, 100_000, Some(100), 500);
+    job_2hop.add_maxhops(2);
+    let route_b_2 = dijkstra(
+        &config,
+        &graph,
+        &job_2hop,
+        &mut task_b,
+        &[chan_a],
+        &[],
+        &HashMap::new(),
+    )
+    .unwrap();
+    assert_eq!(route_b_2.len(), 3);
 }
 
 #[test]

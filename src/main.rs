@@ -150,7 +150,7 @@ async fn async_main() -> Result<(), anyhow::Error> {
     let opt_maxhops: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_MAXHOPS,
         8,
-        "Maximum number of hops in a route (`2` to `20`). Default is `8`",
+        "Maximum number of hops in a route (`1` to `19`). Default is `8`",
     )
     .dynamic();
     let opt_candidates_min_age: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(

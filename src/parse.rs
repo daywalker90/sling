@@ -93,11 +93,11 @@ pub async fn parse_job(
                 None => None,
             };
             if let Some(h) = maxhops {
-                if h < 2 {
-                    return Err(anyhow!("maxhops must be atleast 2"));
+                if h < 1 {
+                    return Err(anyhow!("maxhops must be at least 1"));
                 }
-                if h > 20 {
-                    return Err(anyhow!("maxhops must be at most 20"));
+                if h > 19 {
+                    return Err(anyhow!("maxhops must be at most 19"));
                 }
                 job.add_maxhops(h);
             }
@@ -341,11 +341,11 @@ pub async fn parse_once_job(
                 None => None,
             };
             if let Some(h) = maxhops {
-                if h < 2 {
-                    return Err(anyhow!("maxhops must be atleast 2"));
+                if h < 1 {
+                    return Err(anyhow!("maxhops must be at least 1"));
                 }
-                if h > 20 {
-                    return Err(anyhow!("maxhops must be at most 20"));
+                if h > 19 {
+                    return Err(anyhow!("maxhops must be at most 19"));
                 }
                 job.add_maxhops(h);
             }
