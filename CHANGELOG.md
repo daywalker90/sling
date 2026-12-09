@@ -1,5 +1,35 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Raise MSRV to 1.95 and update dependencies, including `parking_lot` `0.13`.
+- `sling-maxhops` and `maxhops`: Set the valid range to `1..=19` non-local hops. One-peer routes now work at `1`. Routes cannot exceed the BOLT 4 limit of 20 hops.
+- `sling-reset-liquidity-interval`: Lower the minimum value from `10` to `1` minute. Cap the sleep interval so a 1-minute setting runs every minute.
+- Options and docs: Add units and limits to option descriptions (`sling-refresh-aliasmap-interval`, `sling-reset-liquidity-interval`, `sling-maxhops`, `sling-timeoutpay`). Update `README.md` to match option behavior. Fix typos in RPC error messages.
+
+### Fixed
+- `sling-stop`: Reject invalid keyword arguments instead of stopping all jobs. Do not count inactive tasks or overwrite their state.
+- `sling-job` and `sling-once`: Reject an empty `candidates` array instead of allowing all channels.
+- `sling-job` and `sling-go`: Remove stale tasks when you update a job or reduce `paralleljobs`. Remove duplicate channels in `sling-stats`.
+- `sling-once` and exclusions: Keep exclusions for active `sling-once` channels when jobs refresh. Load exclusions from `jobs.json` at startup. Keep the error state when a `sling-once` job exits with an error.
+- `sling-deletejob`: Handle a missing `jobs.json` file on `sling-deletejob all`. Fix wrong log messages on job removal. Keep static channel exclusions from `excepts.json` when you delete a job.
+- `sling-stats`: Fix a summary panic when `peer_channels` is empty. Resolve partner aliases for private channels with SCID aliases. Reject invalid extra arguments.
+- `sling-stats` math and timestamps: Avoid panics on out-of-range route and rebalance timestamps. Compute `total_spent_sats` with checked arithmetic.
+- `sling-stats` files: Log a warning and skip an overflowing or unreadable file during multi-channel summaries. Return the error on single-channel queries. Log invalid lines instead of dropping them or deleting corrupt files.
+- Pathfinding: Stop applying the 50% remote-liquidity rule to our own candidate channels. Rebalances can now exceed 50% of `htlc_maximum_msat` when local or remote balance allows it.
+- Pathfinding: Keep the `ChanNotInGraph` state instead of overwriting it with `NoRoute`. Check reused routes against new exclusions and temporary bans. Remove stale `parallel_ban` entries.
+- Channel checks: Use checked arithmetic for channel amounts and fees instead of unchecked unwraps and saturating math. Log a warning and skip invalid candidate channels.
+- `waitsendpay`: Remove pending `pays` entries if `ClnRpc::new` fails. Check returned payment amounts and fees with checked arithmetic.
+- `waitsendpay` failures: Limit intermediate edges on `0x0x0` node failures so `sling` does not retry the same route. On 2-hop routes, ban the first hop temporarily.
+- `refresh_graph`: Reset the in-memory graph when the task restarts or falls back to offset `0` after compaction. This clears stale closed channels.
+- `askrene`: Retry quietly when `askrene-listlayers` returns an empty list instead of logging repeated errors.
+- `clear_stats`: Do not rewrite unchanged stats files so active jobs do not race with cleanup. Delete stats files that become empty.
+- `excepts.json` and `excepts_peers.json`: Return a parse error on corrupt non-empty files instead of clearing saved exceptions. Write both files atomically.
+- `htlc_accepted`: Use `hook.peer_id` on CLN v25.12+ to identify the peer for a mismatched HTLC instead of scanning `peer_channels`.
+- `block_added`: Return an error instead of panicking on a non-integer block height.
+- Options: Show the unit-scaled upper limit in `validate_u64_input` errors for minute and day options.
+
 ## [4.3.3] - 2026-11-25
 
 ### Changed
