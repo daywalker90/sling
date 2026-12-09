@@ -99,7 +99,7 @@ const OPT_INFORM_LAYERS: &str = "sling-inform-layers";
 const OPT_AUTOGO: DefaultBooleanConfigOption = ConfigOption::new_bool_with_default(
     "sling-autogo",
     false,
-    "Automatically start all jobs on startup. Default is `false`",
+    "Start all jobs when `sling` starts. Default is `false`.",
 );
 
 fn main() -> Result<(), anyhow::Error> {
@@ -125,91 +125,91 @@ async fn async_main() -> Result<(), anyhow::Error> {
         ConfigOption::new_i64_with_default(
             OPT_REFRESH_ALIASMAP_INTERVAL,
             3600,
-            "Refresh interval in seconds for the aliasmap task. Default is `3600`",
+            "Interval in seconds to refresh node aliases. Default is `3600`.",
         )
         .dynamic();
     let opt_reset_liquidity_interval: DefaultIntegerConfigOption =
         ConfigOption::new_i64_with_default(
             OPT_RESET_LIQUIDITY_INTERVAL,
             360,
-            "Interval in minutes to reset liquidity knowledge (minimum `1`). Default is `360`",
+            "Interval in minutes to reset liquidity knowledge (minimum `1`). Default is `360`.",
         )
         .dynamic();
     let opt_depleteuptopercent: DefaultStringConfigOption = ConfigOption::new_str_with_default(
         OPT_DEPLETEUPTOPERCENT,
         "0.2",
-        "Deplete up to percent (written as a decimal) for candidate search. Default is `0.2`",
+        "Minimum fraction of capacity to keep on candidate channels (`0` to `<1`). Default is `0.2`.",
     )
     .dynamic();
     let opt_depleteuptoamount: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_DEPLETEUPTOAMOUNT,
         2_000_000,
-        "Deplete up to amount for candidate search. Default is `2000000` sats",
+        "Minimum amount in sats to keep on candidate channels. Default is `2000000`.",
     )
     .dynamic();
     let opt_maxhops: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_MAXHOPS,
         8,
-        "Maximum number of hops in a route (`1` to `19`). Default is `8`",
+        "Maximum number of hops in a route (`1` to `19`). Default is `8`.",
     )
     .dynamic();
     let opt_candidates_min_age: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_CANDIDATES_MIN_AGE,
         0,
-        "Minimum age of a candidate to rebalance with in blocks. Default is `0`",
+        "Minimum age of candidate channels in blocks. Default is `0`.",
     )
     .dynamic();
     let opt_paralleljobs: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_PARALLELJOBS,
         1,
-        "Number of parallel tasks for a job. Default is `1`",
+        "Number of parallel routes for a job. Default is `1`.",
     )
     .dynamic();
     let opt_timeoutpay: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_TIMEOUTPAY,
         120,
-        "Timeout in seconds to wait for a rebalance before trying the next route. Default is `120`",
+        "Seconds to wait for a rebalance before trying the next route. Default is `120`.",
     )
     .dynamic();
     let opt_max_htlc_count: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
         OPT_MAX_HTLC_COUNT,
         5,
-        "Max number of htlc allowed pending in job and candidate. Default is `5`",
+        "Maximum pending HTLCs allowed in job and candidate channels. Default is `5`.",
     )
     .dynamic();
     let opt_stats_delete_failures_age: DefaultIntegerConfigOption =
         ConfigOption::new_i64_with_default(
             OPT_STATS_DELETE_FAILURES_AGE,
             30,
-            "Max age of failure stats in days. Default is `30`",
+            "Maximum age of failure stats in days. Default is `30`.",
         )
         .dynamic();
     let opt_stats_delete_failures_size: DefaultIntegerConfigOption =
         ConfigOption::new_i64_with_default(
             OPT_STATS_DELETE_FAILURES_SIZE,
             10000,
-            "Max number of failure stats per channel. Default is `10000`",
+            "Maximum number of failure stats per channel. Default is `10000`.",
         )
         .dynamic();
     let opt_stats_delete_successes_age: DefaultIntegerConfigOption =
         ConfigOption::new_i64_with_default(
             OPT_STATS_DELETE_SUCCESSES_AGE,
             30,
-            "Max age of success stats in days. Default is `30`",
+            "Maximum age of success stats in days. Default is `30`.",
         )
         .dynamic();
     let opt_stats_delete_successes_size: DefaultIntegerConfigOption =
         ConfigOption::new_i64_with_default(
             OPT_STATS_DELETE_SUCCESSES_SIZE,
             10000,
-            "Max number of success stats per channel. Default is `10000`",
+            "Maximum number of success stats per channel. Default is `10000`.",
         )
         .dynamic();
     let opt_inform_layers: DefaultStringArrayConfigOption = ConfigOption::new_str_arr_with_default(
         OPT_INFORM_LAYERS,
         "xpay",
-        "Inform these layers about our information we gather from rebalances. \
-         Can be stated multiple times",
+        "Askrene layers to update with failed rebalance data. \
+         Pass this option multiple times for multiple layers. Default is `xpay`.",
     );
     match Builder::new(tokio::io::stdin(), tokio::io::stdout())
         .hook("htlc_accepted", htlc_handler)
@@ -232,7 +232,7 @@ async fn async_main() -> Result<(), anyhow::Error> {
         .setconfig_callback(setconfig_callback)
         .rpcmethod_from_builder(
             RpcMethodBuilder::new(&(PLUGIN_NAME.to_string() + "-job"), slingjob)
-                .description("Add a sling job")
+                .description("Add a rebalance job for a channel.")
                 .usage(
                     "-k scid direction amount maxppm [outppm] [target] [maxhops] \
                 [candidates] [depleteuptopercent] [depleteuptoamount] [paralleljobs]",
@@ -243,27 +243,27 @@ async fn async_main() -> Result<(), anyhow::Error> {
                 &(PLUGIN_NAME.to_string() + "-jobsettings"),
                 slingjobsettings,
             )
-            .description("Show settings of sling job(s)")
+            .description("Show settings for one or all `sling` jobs.")
             .usage("[scid]"),
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new(&(PLUGIN_NAME.to_string() + "-deletejob"), slingdeletejob)
-                .description("Delete sling job(s)")
+                .description("Stop and delete one or all `sling` jobs.")
                 .usage("job [delete_stats]"),
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new(&(PLUGIN_NAME.to_string() + "-go"), slinggo)
-                .description("Start sling job(s)")
+                .description("Start one or all `sling` jobs.")
                 .usage("[scid]"),
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new(&(PLUGIN_NAME.to_string() + "-stop"), slingstop)
-                .description("Stop sling job(s)")
+                .description("Stop one or all `sling` jobs.")
                 .usage("[scid]"),
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new(&(PLUGIN_NAME.to_string() + "-once"), slingonce)
-                .description("Run sling rebalance once with fixed amount")
+                .description("Run a one-time rebalance for an exact amount.")
                 .usage(
                     "-k scid direction amount maxppm onceamount [outppm] [maxhops] \
         [candidates] [depleteuptopercent] [depleteuptoamount] [paralleljobs]",
@@ -271,22 +271,22 @@ async fn async_main() -> Result<(), anyhow::Error> {
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new(&(PLUGIN_NAME.to_string() + "-stats"), slingstats)
-                .description("Show stats on channel(s)")
+                .description("Show rebalance stats for one or all channels.")
                 .usage("[scid] [json]"),
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new(&(PLUGIN_NAME.to_string() + "-except-chan"), slingexceptchan)
-                .description("Manage channels to avoid for all jobs")
+                .description("Manage channels that all jobs avoid.")
                 .usage("command [scid]"),
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new(&(PLUGIN_NAME.to_string() + "-except-peer"), slingexceptpeer)
-                .description("Manage peers to avoid for all jobs")
+                .description("Manage peers that all jobs avoid.")
                 .usage("command [id]"),
         )
         .rpcmethod(
             &(PLUGIN_NAME.to_string() + "-version"),
-            "Print sling plugin version",
+            "Print the `sling` plugin version.",
             slingversion,
         )
         .subscribe("shutdown", shutdown_handler)
