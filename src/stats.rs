@@ -7,12 +7,12 @@ use std::{
 };
 
 use anyhow::{Error, anyhow};
-use chrono::{Local, TimeZone};
 use cln_plugin::Plugin;
 use cln_rpc::{
     model::responses::ListpeerchannelsChannels,
     primitives::{PublicKey, ShortChannelId},
 };
+use jiff::{Timestamp, tz::TimeZone};
 use num_format::{Locale, ToFormattedString};
 use serde_json::json;
 use sling::{
@@ -108,10 +108,14 @@ pub(crate) fn parse_stats_args(
 fn format_timestamp(ts: u64) -> String {
     i64::try_from(ts)
         .ok()
-        .and_then(|secs| Local.timestamp_opt(secs, 0).single())
+        .and_then(|secs| Timestamp::from_second(secs).ok())
         .map_or_else(
             || "Invalid".to_string(),
-            |dt| dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+            |ts| {
+                ts.to_zoned_datetime(TimeZone::system())
+                    .strftime("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            },
         )
 }
 

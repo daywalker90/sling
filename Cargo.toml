@@ -20,10 +20,7 @@ cln-plugin = "0.8"
 
 tabled = "0.22"
 num-format = "0.4"
-chrono = { version = "0.4", default-features = false, features = [
-    "std",
-    "clock",
-] }
+jiff = "1"
 rand = "0.10"
 parking_lot = "0.13"
 bitcoin = "0.32"
