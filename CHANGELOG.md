@@ -1,9 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [4.3.4] - 2026-12-10
 
 ### Changed
-- Raise MSRV to 1.95 and update dependencies, including `parking_lot` `0.13`, `cln-rpc` `0.8`, and `cln-plugin` `0.8`.
+- Raise MSRV to 1.95, replace `chrono` with `jiff`, and update dependencies, including `parking_lot` `0.13`, `cln-rpc` `0.8`, and `cln-plugin` `0.8`.
 - Use `askrene-channel-observation` and read `askrene` layer observations on CLN v26.12+, falling back to `askrene-inform-channel` on older CLN versions.
 - `sling-maxhops` and `maxhops`: Set the valid range to `1..=19` non-local hops. One-peer routes now work at `1`. Routes cannot exceed the BOLT 4 limit of 20 hops.
 - `sling-reset-liquidity-interval`: Lower the minimum value from `10` to `1` minute. Cap the sleep interval so a 1-minute setting runs every minute.
