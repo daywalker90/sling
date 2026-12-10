@@ -7,10 +7,7 @@ use std::{
 };
 
 use anyhow::{Error, anyhow};
-use bitcoin::{
-    consensus::encode::serialize_hex,
-    secp256k1::hashes::{Hash, HashEngine},
-};
+use bitcoin::secp256k1::hashes::{Hash, HashEngine};
 use cln_plugin::Plugin;
 use cln_rpc::{
     model::responses::ListpeerchannelsChannels,
@@ -253,16 +250,16 @@ pub async fn create_sling_dir(sling_dir: &PathBuf) -> Result<(), Error> {
     }
 }
 
-pub fn get_preimage_paymend_hash_pair() -> (String, Sha256) {
+pub fn get_preimage_paymend_hash_pair() -> (Secret, Sha256) {
     let mut preimage = [0u8; 32];
     rng().fill_bytes(&mut preimage[..]);
-
-    let pi_str = serialize_hex(&preimage);
 
     let mut hasher = Sha256::engine();
     hasher.input(&preimage);
     let payment_hash = Sha256::from_engine(hasher);
-    (pi_str, payment_hash)
+    let preimage_secret =
+        Secret::try_from(preimage.to_vec()).expect("32 bytes is always a valid Secret");
+    (preimage_secret, payment_hash)
 }
 
 pub fn get_payment_secret() -> Secret {

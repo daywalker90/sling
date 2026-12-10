@@ -9,8 +9,8 @@ use cln_rpc::{
     ClnRpc,
     model::{
         requests::{
-            AskreneinformchannelInform,
-            AskreneinformchannelRequest,
+            AskrenechannelobservationRequest,
+            AskrenechannelobservationResult,
             SendpayRequest,
             SendpayRoute,
             WaitsendpayRequest,
@@ -375,26 +375,52 @@ pub async fn waitsendpay_response(
                     }
                     if config.has_askrene_ll && failcodename == "WIRE_TEMPORARY_CHANNEL_FAILURE" {
                         for lay in &config.inform_layers {
-                            log::debug!(
-                                "{}: Informing layer `{}` about scid_dir:{} amt:{}msat constraint",
-                                task_ident,
-                                lay,
-                                dir_chan,
-                                constrained_msat
-                            );
-                            if let Err(e) = rpc
-                                .call_typed(&AskreneinformchannelRequest {
-                                    amount_msat: Amount::from_msat(constrained_msat),
-                                    inform: AskreneinformchannelInform::CONSTRAINED,
-                                    short_channel_id_dir: dir_chan,
-                                    layer: lay.clone(),
-                                })
-                                .await
-                            {
+                            if config.has_askrene_obs {
                                 log::debug!(
-                                    "{task_ident}: Could not inform askrene layer `{lay}` about \
-                                    {dir_chan}: {e}"
+                                    "{}: Recording failed observation on layer `{}` for \
+                                    scid_dir:{} amt:{}msat",
+                                    task_ident,
+                                    lay,
+                                    dir_chan,
+                                    err_amount_msat
                                 );
+                                if let Err(e) = rpc
+                                    .call_typed(&AskrenechannelobservationRequest {
+                                        amount_msat: Amount::from_msat(err_amount_msat),
+                                        result: AskrenechannelobservationResult::FAILED,
+                                        short_channel_id_dir: dir_chan,
+                                        layer: lay.clone(),
+                                    })
+                                    .await
+                                {
+                                    log::debug!(
+                                        "{task_ident}: Could not record observation on askrene \
+                                        layer `{lay}` about {dir_chan}: {e}"
+                                    );
+                                }
+                            } else {
+                                log::debug!(
+                                    "{}: Informing layer `{}` about scid_dir:{} amt:{}msat \
+                                    constraint",
+                                    task_ident,
+                                    lay,
+                                    dir_chan,
+                                    constrained_msat
+                                );
+                                #[allow(deprecated)]
+                                let inform_req =
+                                    cln_rpc::model::requests::AskreneinformchannelRequest {
+                                        amount_msat: Amount::from_msat(constrained_msat),
+                                        inform: cln_rpc::model::requests::AskreneinformchannelInform::CONSTRAINED,
+                                        short_channel_id_dir: dir_chan,
+                                        layer: lay.clone(),
+                                    };
+                                if let Err(e) = rpc.call_typed(&inform_req).await {
+                                    log::debug!(
+                                        "{task_ident}: Could not inform askrene layer `{lay}` \
+                                        about {dir_chan}: {e}"
+                                    );
+                                }
                             }
                         }
                     }

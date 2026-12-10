@@ -503,7 +503,9 @@ fn parse_channel_announcement(
     let source_bytes: [u8; 33] = input[(298 + len)..(331 + len)].try_into()?;
     let dest_bytes: [u8; 33] = input[(331 + len)..(364 + len)].try_into()?;
     if !matches!(source_bytes[0], 0x02 | 0x03) || !matches!(dest_bytes[0], 0x02 | 0x03) {
-        return Err(anyhow!("channel_announcement has invalid compressed pubkey prefix"));
+        return Err(anyhow!(
+            "channel_announcement has invalid compressed pubkey prefix"
+        ));
     }
     let source = PubKeyBytes::new(source_bytes);
     let destination = PubKeyBytes::new(dest_bytes);
@@ -919,7 +921,13 @@ mod tests {
             direction: 0,
         };
         assert!(graph.get_state_direction(priv_dir0).is_none());
-        assert_eq!(graph.get_state_direction(pub_dir0).unwrap().fee_per_millionth, 75);
+        assert_eq!(
+            graph
+                .get_state_direction(pub_dir0)
+                .unwrap()
+                .fee_per_millionth,
+            75
+        );
     }
 
     #[test]
@@ -987,7 +995,10 @@ mod tests {
             short_channel_id: ShortChannelId::from(valid_scid),
             direction: 0,
         };
-        assert_eq!(graph.get_state_direction(dir0).unwrap().fee_per_millionth, 123);
+        assert_eq!(
+            graph.get_state_direction(dir0).unwrap().fee_per_millionth,
+            123
+        );
     }
 
     #[test]
@@ -1001,7 +1012,11 @@ mod tests {
 
         let mut store = vec![0u8]; // gossip_store v0
         store.extend_from_slice(&make_record(0, 256, &make_chan_ann_body(scid1, n1, n2)));
-        store.extend_from_slice(&make_record(0, 258, &make_chan_update_body(scid1, 0, 42, 34)));
+        store.extend_from_slice(&make_record(
+            0,
+            258,
+            &make_chan_update_body(scid1, 0, 42, 34),
+        ));
         // Exact 14-byte record (12 header + 2 msg_type, empty body) — previously left unparsed
         // at EOF due to `*offset + 14 < len` and caused an infinite seek-back busy loop!
         store.extend_from_slice(&make_record(0, 9999, &[]));
@@ -1038,11 +1053,17 @@ mod tests {
             short_channel_id: ShortChannelId::from(scid2),
             direction: 0,
         };
-        assert_eq!(graph.get_state_direction(dir1).unwrap().fee_per_millionth, 42);
+        assert_eq!(
+            graph.get_state_direction(dir1).unwrap().fee_per_millionth,
+            42
+        );
         assert!(graph.get_state_direction(dir2).is_none());
 
         // Now append the remaining bytes and re-read: scid2 must now parse cleanly!
-        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
         f.write_all(&rec2_ann[split_at..]).unwrap();
         f.write_all(&rec2_upd).unwrap();
         drop(f);
@@ -1058,7 +1079,10 @@ mod tests {
         .unwrap();
         let _ = std::fs::remove_file(&path);
 
-        assert_eq!(graph.get_state_direction(dir2).unwrap().fee_per_millionth, 88);
+        assert_eq!(
+            graph.get_state_direction(dir2).unwrap().fee_per_millionth,
+            88
+        );
     }
 
     #[test]
@@ -1073,10 +1097,22 @@ mod tests {
 
         // Store #1: contains both closed_scid and live_scid, ending with 4105 pointing to uuid_2
         let mut store1 = vec![0u8];
-        store1.extend_from_slice(&make_record(0, 256, &make_chan_ann_body(closed_scid, n1, n2)));
-        store1.extend_from_slice(&make_record(0, 258, &make_chan_update_body(closed_scid, 0, 10, 34)));
+        store1.extend_from_slice(&make_record(
+            0,
+            256,
+            &make_chan_ann_body(closed_scid, n1, n2),
+        ));
+        store1.extend_from_slice(&make_record(
+            0,
+            258,
+            &make_chan_update_body(closed_scid, 0, 10, 34),
+        ));
         store1.extend_from_slice(&make_record(0, 256, &make_chan_ann_body(live_scid, n2, n3)));
-        store1.extend_from_slice(&make_record(0, 258, &make_chan_update_body(live_scid, 0, 20, 34)));
+        store1.extend_from_slice(&make_record(
+            0,
+            258,
+            &make_chan_update_body(live_scid, 0, 20, 34),
+        ));
         let mut ended_body = Vec::new();
         ended_body.extend_from_slice(&100u64.to_be_bytes());
         ended_body.extend_from_slice(&uuid_2);
@@ -1087,7 +1123,11 @@ mod tests {
         let mut store3 = vec![0u8];
         store3.extend_from_slice(&make_record(0, 4107, &uuid_3));
         store3.extend_from_slice(&make_record(0, 256, &make_chan_ann_body(live_scid, n2, n3)));
-        store3.extend_from_slice(&make_record(0, 258, &make_chan_update_body(live_scid, 0, 25, 34)));
+        store3.extend_from_slice(&make_record(
+            0,
+            258,
+            &make_chan_update_body(live_scid, 0, 25, 34),
+        ));
 
         let path1 = write_temp_gossip("compact1", &store1);
         let path3 = write_temp_gossip("compact3", &store3);

@@ -10,7 +10,10 @@ use anyhow::Error;
 use cln_plugin::Plugin;
 use cln_rpc::{
     ClnRpc,
-    model::requests::{AskrenelistlayersRequest, ListnodesRequest, ListpeerchannelsRequest},
+    model::{
+        requests::{AskrenelistlayersRequest, ListnodesRequest, ListpeerchannelsRequest},
+        responses::AskrenelistlayersLayersObservationsResult,
+    },
     primitives::{Amount, ChannelState, ShortChannelIdDir},
 };
 use tokio::{
@@ -528,6 +531,39 @@ pub async fn read_askrene_liquidity(plugin: Plugin<PluginState>) -> Result<(), E
                             liquidity_msat: belief_maximum_msat,
                             liquidity_age: belief_timestamp,
                         });
+                    }
+                }
+            }
+            if let Some(observations) = &xpay_layer.observations {
+                for obs in observations {
+                    if obs.result != AskrenelistlayersLayersObservationsResult::FAILED
+                        || obs.timestamp < cutoff
+                    {
+                        continue;
+                    }
+                    let Some(belief_maximum_msat) = obs.amount_msat.msat().checked_sub(1) else {
+                        log::warn!(
+                            "Skipping failed askrene observation with 0 msat for {}",
+                            obs.short_channel_id_dir
+                        );
+                        continue;
+                    };
+                    counter += 1;
+                    match liquidity.entry(obs.short_channel_id_dir) {
+                        hash_map::Entry::Occupied(mut occupied_entry) => {
+                            if occupied_entry.get().liquidity_age < obs.timestamp {
+                                *occupied_entry.get_mut() = Liquidity {
+                                    liquidity_msat: belief_maximum_msat,
+                                    liquidity_age: obs.timestamp,
+                                };
+                            }
+                        }
+                        hash_map::Entry::Vacant(vacant_entry) => {
+                            vacant_entry.insert(Liquidity {
+                                liquidity_msat: belief_maximum_msat,
+                                liquidity_age: obs.timestamp,
+                            });
+                        }
                     }
                 }
             }

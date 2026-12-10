@@ -181,14 +181,15 @@ dependencies = [
 
 [[package]]
 name = "cln-plugin"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9a4bb9c7335040d49c51900305b91155303539e9f54839bb194e915277bf882"
+checksum = "a615c4f9b0cf98b4a8eba5ea4fd4c4927d8659036970c7fad5edb7590b21ba86"
 dependencies = [
  "anyhow",
  "bytes",
  "futures",
  "log",
+ "memchr",
  "serde",
  "serde_json",
  "tokio",
@@ -200,9 +201,9 @@ dependencies = [
 
 [[package]]
 name = "cln-rpc"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d9f5e26f0a2713ea1393eb3117c148295fa4c5f7db529713b20323ca7cc37aa"
+checksum = "eb673cc516021eceb6a16f3c87bf7d981f34d70654d8a6d11cd1bb9b09df6969"
 dependencies = [
  "anyhow",
  "bitcoin",
@@ -210,6 +211,7 @@ dependencies = [
  "futures-util",
  "hex",
  "log",
+ "memchr",
  "serde",
  "serde_json",
  "tokio",

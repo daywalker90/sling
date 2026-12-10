@@ -212,7 +212,7 @@ async fn async_main() -> Result<(), anyhow::Error> {
          Pass this option multiple times for multiple layers. Default is `xpay`.",
     );
     match Builder::new(tokio::io::stdin(), tokio::io::stdout())
-        .hook("htlc_accepted", htlc_handler)
+        .hook_typed("htlc_accepted", htlc_handler)
         .subscribe("block_added", block_added)
         .option(opt_refresh_aliasmap_interval)
         .option(opt_reset_liquidity_interval)
