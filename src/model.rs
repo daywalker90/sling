@@ -68,7 +68,7 @@ impl PluginState {
 
 #[derive(Clone, Debug)]
 pub struct PayResolveInfo {
-    pub preimage: String,
+    pub preimage: Secret,
     pub payment_secret: Secret,
     pub incoming_scid: ShortChannelId,
     pub incoming_alias: Option<ShortChannelId>,
@@ -336,6 +336,7 @@ pub struct Config {
     pub cltv_delta: u32,
     pub cltv_final: u32,
     pub has_askrene_ll: bool,
+    pub has_askrene_obs: bool,
     pub inform_layers: Vec<String>,
     pub exclude_chans_pull: HashSet<ShortChannelId>,
     pub exclude_chans_push: HashSet<ShortChannelId>,
@@ -372,6 +373,7 @@ impl Config {
             cltv_delta: 144,
             cltv_final: 18,
             has_askrene_ll: false,
+            has_askrene_obs: false,
             inform_layers: vec!["xpay".to_string()],
             exclude_chans_pull,
             exclude_chans_push,

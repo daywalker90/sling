@@ -2,101 +2,62 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Error, anyhow};
 use cln_plugin::Plugin;
-use cln_rpc::primitives::{Amount, PublicKey, Secret, Sha256, ShortChannelId};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
+use cln_rpc::{
+    Notification,
+    hooks::{
+        actions::{HtlcAcceptedAction, HtlcAcceptedResult},
+        events::{HtlcAcceptedEvent, HtlcAcceptedOnionType},
+    },
+    primitives::Secret,
+};
 
 use crate::model::PluginState;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct HtlcAcceptedEvent {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forward_to: Option<Sha256>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub peer_id: Option<PublicKey>,
-    pub htlc: HtlcAcceptedHtlc,
-    pub onion: HtlcAcceptedOnion,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct HtlcAcceptedHtlc {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub extra_tlvs: Option<String>,
-    pub amount_msat: Amount,
-    pub cltv_expiry: u32,
-    pub cltv_expiry_relative: i64,
-    pub id: u64,
-    pub payment_hash: Sha256,
-    pub short_channel_id: ShortChannelId,
-}
-
-/// ['Indicates that the payload is TLV formatted.', 'Only present if the payload was successfully parsed.']
-#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-pub enum HtlcAcceptedOnionType {
-    #[serde(rename = "tlv")]
-    TLV = 0,
-}
-
-impl TryFrom<i32> for HtlcAcceptedOnionType {
-    type Error = anyhow::Error;
-    fn try_from(c: i32) -> Result<HtlcAcceptedOnionType, anyhow::Error> {
-        match c {
-            0 => Ok(HtlcAcceptedOnionType::TLV),
-            o => Err(anyhow::anyhow!(
-                "Unknown variant {} for enum HtlcAcceptedOnionType",
-                o
-            )),
-        }
+pub(crate) fn htlc_continue() -> HtlcAcceptedAction {
+    HtlcAcceptedAction {
+        extra_tlvs: None,
+        failure_message: None,
+        failure_onion: None,
+        forward_to: None,
+        invoice_msat: None,
+        payload: None,
+        payment_key: None,
+        result: HtlcAcceptedResult::CONTINUE,
     }
 }
 
-#[allow(clippy::to_string_trait_impl)]
-impl ToString for HtlcAcceptedOnionType {
-    fn to_string(&self) -> String {
-        match self {
-            HtlcAcceptedOnionType::TLV => "TLV",
-        }
-        .to_string()
+pub(crate) fn htlc_resolve(payment_key: Secret) -> HtlcAcceptedAction {
+    HtlcAcceptedAction {
+        extra_tlvs: None,
+        failure_message: None,
+        failure_onion: None,
+        forward_to: None,
+        invoice_msat: None,
+        payload: None,
+        payment_key: Some(payment_key),
+        result: HtlcAcceptedResult::RESOLVE,
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct HtlcAcceptedOnion {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forward_msat: Option<Amount>,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub item_type: Option<HtlcAcceptedOnionType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_node_id: Option<PublicKey>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub outgoing_cltv_value: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub payment_metadata: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub payment_secret: Option<Secret>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub short_channel_id: Option<ShortChannelId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub total_msat: Option<Amount>,
-    pub next_onion: String,
-    pub payload: String,
-    pub shared_secret: Secret,
+pub(crate) fn htlc_fail(failure_message: &str) -> HtlcAcceptedAction {
+    HtlcAcceptedAction {
+        extra_tlvs: None,
+        failure_message: Some(failure_message.to_string()),
+        failure_onion: None,
+        forward_to: None,
+        invoice_msat: None,
+        payload: None,
+        payment_key: None,
+        result: HtlcAcceptedResult::FAIL,
+    }
 }
 
 pub async fn htlc_handler(
     plugin: Plugin<PluginState>,
-    v: serde_json::Value,
-) -> Result<serde_json::Value, Error> {
-    let hook: HtlcAcceptedEvent = match serde_json::from_value(v) {
-        Ok(h) => h,
-        Err(e) => {
-            log::error!("Error deserializing htlc_accepted hook: {e}");
-            return Ok(json!({"result": "continue"}));
-        }
-    };
+    hook: HtlcAcceptedEvent,
+) -> Result<HtlcAcceptedAction, Error> {
     if hook.forward_to.is_some() {
-        return Ok(json!({"result": "continue"}));
+        return Ok(htlc_continue());
     }
 
     let payment_hash = hook.htlc.payment_hash.to_string();
@@ -139,7 +100,7 @@ pub async fn htlc_handler(
         {
             let pi = pays.remove(&payment_hash).unwrap();
             log::debug!("resolving htlc. payment_hash: {payment_hash}");
-            Ok(json!({"result":"resolve","payment_key":pi.preimage}))
+            Ok(htlc_resolve(pi.preimage))
         } else if let Some(peer_id) = hook.peer_id.or_else(|| {
             let peer_channels = plugin.state().peer_channels.lock();
             peer_channels
@@ -224,7 +185,7 @@ pub async fn htlc_handler(
                     .as_secs(),
             );
 
-            Ok(json!({"result": "fail", "failure_message": "1007"}))
+            Ok(htlc_fail("1007"))
         } else {
             log::warn!(
                 "NOT resolving HTLC on unknown channel {}: matching_scid={matching_scid}, \
@@ -234,29 +195,21 @@ pub async fn htlc_handler(
                 matching_payment_secret={matching_payment_secret}. payment_hash: {payment_hash}",
                 hook.htlc.short_channel_id
             );
-            Ok(json!({"result": "fail", "failure_message": "1007"}))
+            Ok(htlc_fail("1007"))
         }
     } else {
-        Ok(json!({"result": "continue"}))
+        Ok(htlc_continue())
     }
 }
 
 pub async fn block_added(plugin: Plugin<PluginState>, v: serde_json::Value) -> Result<(), Error> {
-    let block = if let Some(b) = v.get("block") {
-        b
-    } else if let Some(b) = v.get("block_added") {
-        b
-    } else {
-        return Err(anyhow!("could not read block notification"));
-    };
-    if let Some(h) = block.get("height") {
-        let height = h
-            .as_u64()
-            .ok_or_else(|| anyhow!("invalid height for block"))?;
-        *plugin.state().blockheight.lock() = u32::try_from(height)?;
-    } else {
-        return Err(anyhow!("could not find height for block"));
+    match serde_json::from_value::<Notification>(v)? {
+        Notification::BlockAdded(block) => {
+            *plugin.state().blockheight.lock() = block.height;
+            Ok(())
+        }
+        other => Err(anyhow!(
+            "unexpected notification for block_added: {other:?}"
+        )),
     }
-
-    Ok(())
 }

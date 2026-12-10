@@ -34,6 +34,7 @@ use crate::{
 };
 
 const ASKRENE_LISTLAYERS: &str = "askrene-listlayers";
+const ASKRENE_CHANNEL_OBSERVATION: &str = "askrene-channel-observation";
 
 pub async fn setconfig_callback(
     plugin: Plugin<PluginState>,
@@ -156,7 +157,6 @@ pub async fn get_startup_options(
         })
         .await?
         .configs
-        .ok_or_else(|| anyhow!("no configs found?! This should not happen!"))?
         .cltv_delta
         .ok_or_else(|| anyhow!("no cltv-delta config found?! This should not happen!"))?
         .value_int;
@@ -167,7 +167,6 @@ pub async fn get_startup_options(
         })
         .await?
         .configs
-        .ok_or_else(|| anyhow!("no configs found?! This should not happen!"))?
         .cltv_final
         .ok_or_else(|| anyhow!("no cltv-final config found?! This should not happen!"))?
         .value_int;
@@ -195,7 +194,12 @@ pub async fn get_startup_options(
     config.cltv_delta = cltv_delta;
     config.cltv_final = cltv_final;
     config.has_askrene_ll = available_commands.contains(ASKRENE_LISTLAYERS);
-    log::debug!("has_askrene_ll: {}", config.has_askrene_ll);
+    config.has_askrene_obs = available_commands.contains(ASKRENE_CHANNEL_OBSERVATION);
+    log::debug!(
+        "has_askrene_ll: {}, has_askrene_obs: {}",
+        config.has_askrene_ll,
+        config.has_askrene_obs
+    );
 
     if let Some(rai) = plugin.option_str(OPT_REFRESH_ALIASMAP_INTERVAL)? {
         check_option(&mut config, OPT_REFRESH_ALIASMAP_INTERVAL, &rai)?;

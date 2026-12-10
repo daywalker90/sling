@@ -1336,6 +1336,7 @@ fn test_stats_args_aliases_spent_sats_and_out_of_range_timestamp() {
         "peer_connected": true,
         "state": "CHANNELD_NORMAL",
         "opener": "local",
+        "channel_type": {"bits": [], "names": []},
         "features": [],
         "short_channel_id": real_scid.to_string(),
         "alias": {
@@ -1517,6 +1518,7 @@ fn test_job_balance_and_target_cap_checked_arithmetic() {
             "peer_connected": true,
             "state": "CHANNELD_NORMAL",
             "opener": "local",
+            "channel_type": {"bits": [], "names": []},
             "features": [],
             "short_channel_id": scid.to_string(),
         });
@@ -1993,4 +1995,54 @@ fn test_dijkstra_speed() {
         vec_avg,
         peak_rss / (1024 * 1024)
     );
+}
+
+#[test]
+fn test_cln_rpc_notifications_and_htlc_actions() {
+    use bitcoin::secp256k1::hashes::{Hash, HashEngine};
+    use cln_rpc::{Notification, primitives::Sha256};
+    use serde_json::json;
+
+    use crate::{
+        htlc::{htlc_continue, htlc_fail, htlc_resolve},
+        util::get_preimage_paymend_hash_pair,
+    };
+
+    let block_notif: Notification = serde_json::from_value(json!({
+        "block_added": {
+            "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "height": 850_000
+        }
+    }))
+    .unwrap();
+    match block_notif {
+        Notification::BlockAdded(b) => assert_eq!(b.height, 850_000),
+        other => panic!("expected BlockAdded, got {other:?}"),
+    }
+
+    let shutdown_notif: Notification = serde_json::from_value(json!({
+        "shutdown": {}
+    }))
+    .unwrap();
+    assert!(matches!(shutdown_notif, Notification::Shutdown(_)));
+
+    assert_eq!(
+        serde_json::to_value(htlc_continue()).unwrap(),
+        json!({"result": "continue"})
+    );
+    assert_eq!(
+        serde_json::to_value(htlc_fail("1007")).unwrap(),
+        json!({"result": "fail", "failure_message": "1007"})
+    );
+
+    let (preimage, payment_hash) = get_preimage_paymend_hash_pair();
+    let resolve_json = serde_json::to_value(htlc_resolve(preimage)).unwrap();
+    assert_eq!(resolve_json["result"], "resolve");
+    let key_hex = resolve_json["payment_key"].as_str().unwrap();
+    assert_eq!(key_hex.len(), 64);
+
+    let preimage_bytes = preimage.to_vec();
+    let mut hasher = Sha256::engine();
+    hasher.input(&preimage_bytes);
+    assert_eq!(Sha256::from_engine(hasher), payment_hash);
 }
