@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use anyhow::{Error, anyhow};
-use chrono::Utc;
 use cln_plugin::{
     ConfiguredPlugin,
     Plugin,
@@ -12,6 +11,7 @@ use cln_rpc::{
     RpcError,
     model::requests::{HelpRequest, ListconfigsRequest},
 };
+use jiff::Timestamp;
 use serde_json::json;
 
 use crate::{
@@ -113,7 +113,7 @@ pub(crate) fn validate_u64_input(
     }
 
     if let Some(factor) = time_factor_to_secs {
-        let now_secs = Utc::now().timestamp().unsigned_abs();
+        let now_secs = Timestamp::now().as_second().unsigned_abs();
         let max_exclusive = now_secs.div_ceil(factor);
         if value >= max_exclusive {
             return Err(anyhow!(
