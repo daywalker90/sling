@@ -11,6 +11,18 @@
       </a>
     </td>
   </tr>
+  <tr>
+    <td>
+      <a href="https://github.com/daywalker90/sling/actions/workflows/latest_v26.12.yml">
+        <img src="https://github.com/daywalker90/sling/actions/workflows/latest_v26.12.yml/badge.svg?branch=master">
+      </a>
+    </td>
+    <td>
+      <a href="https://github.com/daywalker90/sling/actions/workflows/master_v26.12.yml">
+        <img src="https://github.com/daywalker90/sling/actions/workflows/master_v26.12.yml/badge.svg?branch=master">
+      </a>
+    </td>
+  </tr>
 </table>
 
 # sling
